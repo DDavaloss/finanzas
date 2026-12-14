@@ -18,12 +18,28 @@ import {
   AlertTriangle,
   CheckCircle2,
   Lightbulb,
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  Check,
+  Share2,
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  LockKeyhole,
+  GripVertical,
 } from "lucide-react";
 import { Account, AccountRole, AccountType } from "@/types/finance";
 import { calculateYieldCents, formatMoney, MONTH_NAMES_ES } from "@/lib/format";
+import {
+  formatShortDateEs,
+  getNextCardCycleInfo,
+  suggestPaymentFromCutoff,
+} from "@/lib/mx-calendar";
 
 interface AccountsTabProps {
   accounts: Account[];
+  totpEnabled: boolean;
   onRefresh: () => void;
 }
 
@@ -43,10 +59,109 @@ const ROLE_LABELS: Record<AccountRole, string> = {
   yield: "SOFIPO",
 };
 
+const CLABE_REQUIRED_TYPES = new Set<AccountType>(["debit", "credit", "savings", "investment"]);
 const PRESET_CURRENCIES = ["MXN", "USD", "EUR", "CAD", "GBP", "JPY", "CHF", "USDT", "BTC", "ETH"];
-const COLORS = ["#10b981", "#3b82f6", "#8b5cf6", "#f97316", "#ec4899", "#06b6d4", "#eab308"];
+const COLORS = [
+  "#00529B",
+  "#C8102E",
+  "#EC0000",
+  "#001391",
+  "#DB0011",
+  "#E60028",
+  "#5B2EFF",
+  "#009EE3",
+  "#820AD1",
+  "#003087",
+  "#000000",
+  "#10b981",
+  "#f97316",
+  "#ec4899",
+  "#eab308",
+];
 
-export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
+const INSTITUTION_COLORS: Array<{ pattern: RegExp; color: string }> = [
+  { pattern: /\b(banamex|citibanamex|costco)\b/i, color: "#00529B" },
+  { pattern: /\bbanorte\b/i, color: "#C8102E" },
+  { pattern: /\bsantander\b/i, color: "#EC0000" },
+  { pattern: /\bbbva\b/i, color: "#001391" },
+  { pattern: /\bhsbc\b/i, color: "#DB0011" },
+  { pattern: /\b(openbank|open)\b/i, color: "#E60028" },
+  { pattern: /\bbitso\b/i, color: "#5B2EFF" },
+  { pattern: /(mercado\s*pago|mercadopago|mercado\s*libre|mercadolibre)/i, color: "#009EE3" },
+  { pattern: /\b(nu|nubank)\b/i, color: "#820AD1" },
+  { pattern: /\bpaypal\b/i, color: "#003087" },
+  { pattern: /\brevolut\b/i, color: "#000000" },
+];
+
+function detectAutoColor(accType: AccountType, inst: string, accName: string): string | null {
+  if (accType === "cash") return "#10b981";
+  const sources = [inst.trim(), accName.trim()];
+  for (const text of sources) {
+    if (!text) continue;
+    for (const entry of INSTITUTION_COLORS) {
+      if (entry.pattern.test(text)) {
+        return entry.color;
+      }
+    }
+  }
+  return null;
+}
+
+function formatClabe(clabe: string): string {
+  const digits = clabe.replace(/\D/g, "");
+  return digits.replace(/(\d{4})(\d{4})(\d{4})(\d{4})(\d{2})/, "$1 $2 $3 $4 $5");
+}
+
+async function resizeCardImage(file: File): Promise<string> {
+  const targetW = 430;
+  const targetH = 265; // Exact 8.6 x 5.3 cm ratio
+  const objectUrl = URL.createObjectURL(file);
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("No se pudo leer la imagen."));
+      el.src = objectUrl;
+    });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No se pudo procesar la imagen.");
+
+    const srcRatio = img.width / img.height;
+    const dstRatio = targetW / targetH;
+    let sx = 0;
+    let sy = 0;
+    let sw = img.width;
+    let sh = img.height;
+
+    if (srcRatio > dstRatio) {
+      sw = img.height * dstRatio;
+      sx = (img.width - sw) / 2;
+    } else if (srcRatio < dstRatio) {
+      sh = img.width / dstRatio;
+      sy = (img.height - sh) / 2;
+    }
+
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+    let dataUrl = canvas.toDataURL("image/webp", 0.82);
+    if (!dataUrl.startsWith("data:image/webp")) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+    }
+    if (dataUrl.length > 235_000) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.68);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export default function AccountsTab({ accounts, totpEnabled, onRefresh }: AccountsTabProps) {
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -63,18 +178,47 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
   const [creditLimit, setCreditLimit] = useState("");
   const [cutoffDay, setCutoffDay] = useState("");
   const [paymentDay, setPaymentDay] = useState("");
+  const [paymentDayManual, setPaymentDayManual] = useState(false);
   const [annualFee, setAnnualFee] = useState("");
   const [annualFeeMonth, setAnnualFeeMonth] = useState("");
+  const [clabe, setClabe] = useState("");
+  const [originalClabe, setOriginalClabe] = useState("");
+  const [unlockClabeEdit, setUnlockClabeEdit] = useState(false);
+  const [securityCode, setSecurityCode] = useState("");
+  const [securityPassword, setSecurityPassword] = useState("");
+  const [showOptionalBank, setShowOptionalBank] = useState(false);
+  const [accountNumber, setAccountNumber] = useState("");
+  const [clientNumber, setClientNumber] = useState("");
+  const [bankUsername, setBankUsername] = useState("");
+  const [branchOffice, setBranchOffice] = useState("");
+  const [cardImage, setCardImage] = useState("");
+  const [imageProcessing, setImageProcessing] = useState(false);
+
   const [color, setColor] = useState("#10b981");
+  const [colorManual, setColorManual] = useState(false);
   const [loading, setLoading] = useState(false);
   const [fxLoading, setFxLoading] = useState(false);
   const [aboningId, setAboningId] = useState<number | null>(null);
+  const [reordering, setReordering] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [expandedDetailsId, setExpandedDetailsId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveCurrency =
     currencyChoice === "OTHER"
       ? customCurrency.trim().toUpperCase().slice(0, 6) || "USD"
       : currencyChoice;
+
+  const isClabeRequired = CLABE_REQUIRED_TYPES.has(type);
+  const needsClabeSecurityCheck =
+    editingId !== null && originalClabe !== "" && unlockClabeEdit && clabe !== originalClabe;
+
+  const cutoffNum = Number(cutoffDay);
+  const paymentSuggestion =
+    type === "credit" && cutoffNum >= 1 && cutoffNum <= 31
+      ? suggestPaymentFromCutoff(cutoffNum)
+      : null;
 
   function openCreateModal() {
     setEditingId(null);
@@ -92,9 +236,22 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
     setCreditLimit("");
     setCutoffDay("");
     setPaymentDay("");
+    setPaymentDayManual(false);
     setAnnualFee("");
     setAnnualFeeMonth("");
+    setClabe("");
+    setOriginalClabe("");
+    setUnlockClabeEdit(true);
+    setSecurityCode("");
+    setSecurityPassword("");
+    setShowOptionalBank(false);
+    setAccountNumber("");
+    setClientNumber("");
+    setBankUsername("");
+    setBranchOffice("");
+    setCardImage("");
     setColor("#10b981");
+    setColorManual(false);
     setError(null);
     setShowModal(true);
   }
@@ -122,13 +279,32 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
     );
     setCutoffDay(acc.cutoff_day ? String(acc.cutoff_day) : "");
     setPaymentDay(acc.payment_day ? String(acc.payment_day) : "");
+    setPaymentDayManual(Boolean(acc.payment_day));
     setAnnualFee(acc.annual_fee_cents > 0 ? (acc.annual_fee_cents / 100).toFixed(2) : "");
     setAnnualFeeMonth(
       acc.annual_fee_month !== null && acc.annual_fee_month !== undefined
         ? String(acc.annual_fee_month)
         : ""
     );
+    const existingClabe = acc.clabe || "";
+    setClabe(existingClabe);
+    setOriginalClabe(existingClabe);
+    setUnlockClabeEdit(existingClabe === "");
+    setSecurityCode("");
+    setSecurityPassword("");
+
+    const hasOptional = Boolean(
+      acc.account_number || acc.client_number || acc.bank_username || acc.branch_office
+    );
+    setShowOptionalBank(hasOptional);
+    setAccountNumber(acc.account_number || "");
+    setClientNumber(acc.client_number || "");
+    setBankUsername(acc.bank_username || "");
+    setBranchOffice(acc.branch_office || "");
+    setCardImage(acc.card_image || "");
+
     setColor(acc.color || "#10b981");
+    setColorManual(true);
     setError(null);
     setShowModal(true);
   }
@@ -155,9 +331,46 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
     }
   }
 
+  async function handleCardImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageProcessing(true);
+    setError(null);
+    try {
+      const resized = await resizeCardImage(file);
+      setCardImage(resized);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error procesando la imagen.");
+    } finally {
+      setImageProcessing(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    const cleanClabe = clabe.replace(/\D/g, "").slice(0, 18);
+    if (isClabeRequired && cleanClabe.length !== 18) {
+      setError("La CLABE interbancaria es obligatoria y debe tener 18 dígitos.");
+      return;
+    }
+    if (cleanClabe.length > 0 && cleanClabe.length !== 18) {
+      setError("La CLABE interbancaria debe tener exactamente 18 dígitos.");
+      return;
+    }
+
+    if (needsClabeSecurityCheck) {
+      if (totpEnabled && securityCode.replace(/\D/g, "").length !== 6) {
+        setError("Ingresa tu código 2FA de 6 dígitos para confirmar el cambio de CLABE.");
+        return;
+      }
+      if (!totpEnabled && !securityPassword) {
+        setError("Ingresa tu contraseña para confirmar el cambio de CLABE.");
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const payload = {
@@ -180,6 +393,14 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
         annualFee: type === "credit" && annualFee ? Number(annualFee) || 0 : 0,
         annualFeeMonth:
           type === "credit" && annualFeeMonth !== "" ? Number(annualFeeMonth) : null,
+        clabe: cleanClabe,
+        accountNumber,
+        clientNumber,
+        bankUsername,
+        branchOffice,
+        cardImage: type === "credit" || type === "debit" ? cardImage : "",
+        securityCode: needsClabeSecurityCheck ? securityCode : undefined,
+        securityPassword: needsClabeSecurityCheck ? securityPassword : undefined,
         color,
       };
 
@@ -210,6 +431,53 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
     if (!confirm(`¿Eliminar o archivar "${accName}"?`)) return;
     await fetch(`/api/accounts/${id}`, { method: "DELETE" });
     onRefresh();
+  }
+
+  async function saveReorder(nextList: Account[]) {
+    setReordering(true);
+    try {
+      await fetch("/api/accounts/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderedIds: nextList.map((a) => a.id) }),
+      });
+      onRefresh();
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  function moveAccount(index: number, delta: -1 | 1) {
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= accounts.length || reordering) return;
+    const copy = [...accounts];
+    const [item] = copy.splice(index, 1);
+    copy.splice(targetIndex, 0, item);
+    saveReorder(copy);
+  }
+
+  function handleDrop(targetIndex: number) {
+    if (dragIndex === null || dragIndex === targetIndex || reordering) {
+      setDragIndex(null);
+      return;
+    }
+    const copy = [...accounts];
+    const [item] = copy.splice(dragIndex, 1);
+    copy.splice(targetIndex, 0, item);
+    setDragIndex(null);
+    saveReorder(copy);
+  }
+
+  async function handleCopy(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
   }
 
   async function handleAbonarDia(acc: Account, dailyCents: number) {
@@ -269,18 +537,18 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white">
             Cuentas y Tarjetas
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Débito, crédito, SOFIPOs, cripto y divisas en efectivo
+            Arrastra o usa ↑↓ para ordenar • CLABE, WhatsApp, días hábiles e imágenes
           </p>
         </div>
         <button
           onClick={openCreateModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" /> Agregar
         </button>
@@ -304,7 +572,7 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {accounts.map((acc) => {
+          {accounts.map((acc, index) => {
             const isCredit = acc.type === "credit";
             const utilization =
               isCredit && acc.credit_limit_cents > 0
@@ -315,27 +583,54 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                 ? calculateYieldCents(acc.balance_cents, acc.annual_rate)
                 : null;
             const mxnEquivCents = Math.round(acc.balance_cents * (acc.exchange_rate || 1));
+            const cycleInfo = isCredit
+              ? getNextCardCycleInfo(acc.cutoff_day, acc.payment_day)
+              : null;
+            const hasOptionalDetails = Boolean(
+              acc.account_number || acc.client_number || acc.bank_username || acc.branch_office
+            );
+            const whatsappText = `Daniel Davalos G.\n${acc.institution || acc.name}\n${acc.clabe}`;
+            const whatsappHref = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
 
             return (
               <div
                 key={acc.id}
-                className="relative overflow-hidden rounded-3xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none p-5 flex flex-col justify-between gap-4"
+                draggable
+                onDragStart={() => setDragIndex(index)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => handleDrop(index)}
+                className={`relative overflow-hidden rounded-3xl bg-white dark:bg-slate-900/80 border shadow-sm dark:shadow-none p-5 flex flex-col justify-between gap-4 transition ${
+                  dragIndex === index
+                    ? "border-emerald-500 opacity-75"
+                    : "border-slate-200 dark:border-slate-800/80"
+                }`}
               >
                 <div
                   className="absolute top-0 left-0 right-0 h-1"
                   style={{ backgroundColor: acc.color }}
                 />
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="w-10 h-10 rounded-2xl flex items-center justify-center"
-                      style={{ backgroundColor: `${acc.color}25`, color: acc.color }}
-                    >
-                      {renderIcon(acc.type)}
-                    </div>
-                    <div>
+
+                {/* Card Header */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {acc.card_image ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={acc.card_image}
+                        alt={acc.name}
+                        className="w-20 sm:w-24 aspect-[86/53] rounded-lg object-cover shadow-md border border-black/10 dark:border-white/15 shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${acc.color}25`, color: acc.color }}
+                      >
+                        {renderIcon(acc.type)}
+                      </div>
+                    )}
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-semibold text-slate-900 dark:text-white leading-tight">
+                        <h3 className="font-semibold text-slate-900 dark:text-white leading-tight truncate">
                           {acc.name}
                           {acc.last4 && (
                             <span className="text-slate-500 dark:text-slate-400 font-mono text-xs ml-1.5">
@@ -349,23 +644,50 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {TYPE_LABELS[acc.type]}
                         {acc.institution ? ` • ${acc.institution}` : ""}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <span
+                      className="hidden sm:inline-flex p-1.5 text-slate-300 dark:text-slate-600 cursor-grab"
+                      title="Arrastrar para reordenar"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </span>
                     <button
+                      type="button"
+                      onClick={() => moveAccount(index, -1)}
+                      disabled={index === 0 || reordering}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                      title="Subir"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveAccount(index, 1)}
+                      disabled={index === accounts.length - 1 || reordering}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                      title="Bajar"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditModal(acc)}
-                      className="p-2 rounded-xl text-slate-400 dark:text-slate-500 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-500/10 transition cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-500/10 transition cursor-pointer"
                       title="Editar cuenta"
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleDelete(acc.id, acc.name)}
-                      className="p-2 rounded-xl text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
                       title="Eliminar o archivar"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -373,28 +695,160 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">
-                    {isCredit ? "Deuda actual" : "Saldo disponible"}
-                  </p>
-                  <p
-                    className={`text-2xl font-bold tracking-tight ${
-                      isCredit && acc.balance_cents > 0
-                        ? "text-rose-600 dark:text-rose-400"
-                        : "text-slate-900 dark:text-white"
-                    }`}
-                  >
-                    {formatMoney(acc.balance_cents, acc.currency)}
-                  </p>
-
-                  {acc.currency !== "MXN" && (
-                    <p className="text-xs text-sky-600 dark:text-sky-400/90 mt-1 font-mono">
-                      ≈ {formatMoney(mxnEquivCents, "MXN")} MXN (TC: {acc.exchange_rate})
+                {/* Balance & Details */}
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">
+                      {isCredit ? "Deuda actual" : "Saldo disponible"}
                     </p>
+                    <p
+                      className={`text-2xl font-bold tracking-tight ${
+                        isCredit && acc.balance_cents > 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-slate-900 dark:text-white"
+                      }`}
+                    >
+                      {formatMoney(acc.balance_cents, acc.currency)}
+                    </p>
+
+                    {acc.currency !== "MXN" && (
+                      <p className="text-xs text-sky-600 dark:text-sky-400/90 mt-1 font-mono">
+                        ≈ {formatMoney(mxnEquivCents, "MXN")} MXN (TC: {acc.exchange_rate})
+                      </p>
+                    )}
+                  </div>
+
+                  {/* CLABE + WhatsApp Share */}
+                  {acc.clabe && (
+                    <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                          CLABE Interbancaria
+                        </span>
+                        <span className="block text-xs font-mono text-slate-800 dark:text-slate-200 truncate">
+                          {formatClabe(acc.clabe)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(`clabe-${acc.id}`, acc.clabe)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          {copiedKey === `clabe-${acc.id}` ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-500" /> Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" /> Copiar
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={whatsappHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                          title="Compartir CLABE por WhatsApp"
+                        >
+                          <Share2 className="w-3 h-3" /> WhatsApp
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Optional Bank Details Toggle */}
+                  {hasOptionalDetails && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedDetailsId(expandedDetailsId === acc.id ? null : acc.id)
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      >
+                        {expandedDetailsId === acc.id ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                        {expandedDetailsId === acc.id
+                          ? "Ocultar datos bancarios"
+                          : "Ver datos bancarios"}
+                      </button>
+
+                      {expandedDetailsId === acc.id && (
+                        <div className="mt-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-2 text-[11px]">
+                          {acc.account_number && (
+                            <div className="flex items-center justify-between gap-1 col-span-2 sm:col-span-1">
+                              <div className="min-w-0">
+                                <span className="text-slate-400 block">No. Cuenta</span>
+                                <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
+                                  {acc.account_number}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(`accnum-${acc.id}`, acc.account_number)
+                                }
+                                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                              >
+                                {copiedKey === `accnum-${acc.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          {acc.client_number && (
+                            <div className="flex items-center justify-between gap-1 col-span-2 sm:col-span-1">
+                              <div className="min-w-0">
+                                <span className="text-slate-400 block">No. Cliente</span>
+                                <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
+                                  {acc.client_number}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(`client-${acc.id}`, acc.client_number)
+                                }
+                                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                              >
+                                {copiedKey === `client-${acc.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          {acc.bank_username && (
+                            <div className="min-w-0">
+                              <span className="text-slate-400 block">Usuario</span>
+                              <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
+                                {acc.bank_username}
+                              </span>
+                            </div>
+                          )}
+                          {acc.branch_office && (
+                            <div className="min-w-0">
+                              <span className="text-slate-400 block">Sucursal</span>
+                              <span className="text-slate-800 dark:text-slate-200 truncate block">
+                                {acc.branch_office}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {!isCredit && acc.min_balance_cents > 0 && (
-                    <div className="mt-2.5">
+                    <div>
                       {acc.balance_cents < acc.min_balance_cents ? (
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-[11px] font-medium">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -419,13 +873,14 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   )}
 
                   {accYield && (
-                    <div className="mt-3 p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 space-y-2">
+                    <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                           <Sparkles className="w-3.5 h-3.5" /> {acc.annual_rate}% Anual
                         </span>
                         {accYield.dailyCents >= 1 && (
                           <button
+                            type="button"
                             onClick={() => handleAbonarDia(acc, accYield.dailyCents)}
                             disabled={aboningId === acc.id}
                             className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
@@ -458,9 +913,9 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   )}
 
                   {isCredit && (
-                    <div className="mt-3 space-y-1.5">
+                    <div className="space-y-2">
                       {acc.credit_limit_cents > 0 && (
-                        <>
+                        <div className="space-y-1.5">
                           <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
                             <span>Uso: {utilization}%</span>
                             <span>
@@ -483,18 +938,48 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                               style={{ width: `${utilization}%` }}
                             />
                           </div>
-                        </>
+                        </div>
                       )}
-                      {(acc.cutoff_day || acc.payment_day) && (
-                        <p className="text-[11px] text-slate-700 dark:text-slate-300 pt-1">
-                          {acc.cutoff_day ? `Corte: día ${acc.cutoff_day}` : ""}
-                          {acc.cutoff_day && acc.payment_day ? " • " : ""}
-                          {acc.payment_day ? `Pago límite: día ${acc.payment_day}` : ""}
-                        </p>
+
+                      {cycleInfo && (cycleInfo.cutoffDate || cycleInfo.paymentDate) && (
+                        <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5 pt-1">
+                          {cycleInfo.cutoffDate && (
+                            <p>
+                              Próximo corte:{" "}
+                              <strong>{formatShortDateEs(cycleInfo.cutoffDate)}</strong> (en{" "}
+                              {cycleInfo.daysToCutoff}d)
+                              {cycleInfo.cutoffShifted ? " • recorrido a hábil" : ""}
+                            </p>
+                          )}
+                          {cycleInfo.paymentDate && (
+                            <p>
+                              Pago límite:{" "}
+                              <strong>{formatShortDateEs(cycleInfo.paymentDate)}</strong> (en{" "}
+                              {cycleInfo.daysToPayment}d)
+                              {cycleInfo.paymentShifted ? " • recorrido a hábil" : ""}
+                            </p>
+                          )}
+                        </div>
                       )}
+
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {formatAnnualFeeLabel(acc)}
                       </p>
+
+                      {cycleInfo?.purchaseTip && (
+                        <div
+                          className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                            cycleInfo.purchaseTip.tone === "ideal"
+                              ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-800 dark:text-emerald-200"
+                              : cycleInfo.purchaseTip.tone === "wait"
+                              ? "bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/25 text-amber-800 dark:text-amber-200"
+                              : "bg-sky-50 dark:bg-sky-500/10 border-sky-200 dark:border-sky-500/25 text-sky-800 dark:text-sky-200"
+                          }`}
+                        >
+                          <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{cycleInfo.purchaseTip.text}</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -533,7 +1018,14 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   </label>
                   <select
                     value={type}
-                    onChange={(e) => setType(e.target.value as AccountType)}
+                    onChange={(e) => {
+                      const nextType = e.target.value as AccountType;
+                      setType(nextType);
+                      if (!colorManual) {
+                        const auto = detectAutoColor(nextType, institution, name);
+                        if (auto) setColor(auto);
+                      }
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="debit">Tarjeta de Débito</option>
@@ -630,7 +1122,14 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setName(nextName);
+                    if (!colorManual) {
+                      const auto = detectAutoColor(type, institution, nextName);
+                      if (auto) setColor(auto);
+                    }
+                  }}
                   placeholder="Ej. Banamex MiCuenta, Banorte Platinum, Openbank Apartado..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                 />
@@ -644,7 +1143,14 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   <input
                     type="text"
                     value={institution}
-                    onChange={(e) => setInstitution(e.target.value)}
+                    onChange={(e) => {
+                      const nextInst = e.target.value;
+                      setInstitution(nextInst);
+                      if (!colorManual) {
+                        const auto = detectAutoColor(type, nextInst, name);
+                        if (auto) setColor(auto);
+                      }
+                    }}
                     placeholder="Ej. Banamex, Banorte, Openbank"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                   />
@@ -664,6 +1170,195 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                   />
                 </div>
               </div>
+
+              {/* CLABE Interbancaria */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    CLABE Interbancaria (18 dígitos){" "}
+                    {isClabeRequired ? (
+                      <span className="text-rose-500">*</span>
+                    ) : (
+                      <span className="text-slate-400 font-normal">(opcional)</span>
+                    )}
+                  </label>
+                  {editingId && originalClabe !== "" && !unlockClabeEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setUnlockClabeEdit(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      <LockKeyhole className="w-3 h-3" /> Cambiar CLABE
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={18}
+                  required={isClabeRequired}
+                  readOnly={editingId !== null && originalClabe !== "" && !unlockClabeEdit}
+                  value={clabe}
+                  onChange={(e) => setClabe(e.target.value.replace(/\D/g, "").slice(0, 18))}
+                  placeholder="000000000000000000"
+                  className={`w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm ${
+                    editingId !== null && originalClabe !== "" && !unlockClabeEdit
+                      ? "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400"
+                      : "bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                  }`}
+                />
+
+                {needsClabeSecurityCheck && (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2">
+                    <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                      <LockKeyhole className="w-3.5 h-3.5 shrink-0" />
+                      {totpEnabled
+                        ? "Seguridad 2FA requerida para cambiar la CLABE"
+                        : "Confirma tu contraseña para cambiar la CLABE"}
+                    </p>
+                    {totpEnabled ? (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={securityCode}
+                        onChange={(e) =>
+                          setSecurityCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                        }
+                        placeholder="Código 2FA de 6 dígitos"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 text-slate-900 dark:text-white font-mono text-sm"
+                      />
+                    ) : (
+                      <input
+                        type="password"
+                        required
+                        value={securityPassword}
+                        onChange={(e) => setSecurityPassword(e.target.value)}
+                        placeholder="Tu contraseña actual"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 text-slate-900 dark:text-white text-sm"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalBank(!showOptionalBank)}
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  {showOptionalBank ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  Datos bancarios opcionales (cuenta, cliente, usuario, sucursal)
+                </button>
+
+                {showOptionalBank && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        Número de cuenta
+                      </label>
+                      <input
+                        type="text"
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        Número de cliente
+                      </label>
+                      <input
+                        type="text"
+                        value={clientNumber}
+                        onChange={(e) => setClientNumber(e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        Usuario
+                      </label>
+                      <input
+                        type="text"
+                        value={bankUsername}
+                        onChange={(e) => setBankUsername(e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        Sucursal
+                      </label>
+                      <input
+                        type="text"
+                        value={branchOffice}
+                        onChange={(e) => setBranchOffice(e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Card Image Upload (8.6 x 5.3 cm) */}
+              {(type === "credit" || type === "debit") && (
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Imagen de la tarjeta (8.6 × 5.3 cm)
+                      </span>
+                      <span className="block text-[11px] text-slate-400">
+                        Se redimensiona automáticamente para identificarla en Cuentas y Movimientos.
+                      </span>
+                    </div>
+                    {cardImage && (
+                      <button
+                        type="button"
+                        onClick={() => setCardImage("")}
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer shrink-0"
+                      >
+                        Quitar imagen
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {cardImage && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={cardImage}
+                        alt="Vista previa tarjeta"
+                        className="w-28 aspect-[86/53] rounded-xl object-cover border border-slate-300 dark:border-slate-700 shadow-sm shrink-0"
+                      />
+                    )}
+                    <label className="flex-1 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 cursor-pointer transition">
+                      <ImagePlus className="w-4 h-4 text-emerald-500" />
+                      {imageProcessing
+                        ? "Procesando..."
+                        : cardImage
+                        ? "Cambiar imagen"
+                        : "Subir imagen de tarjeta"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCardImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
@@ -782,7 +1477,15 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                         min={1}
                         max={31}
                         value={cutoffDay}
-                        onChange={(e) => setCutoffDay(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCutoffDay(val);
+                          const num = Number(val);
+                          if (num >= 1 && num <= 31 && !paymentDayManual) {
+                            const sug = suggestPaymentFromCutoff(num);
+                            setPaymentDay(String(sug.paymentDay));
+                          }
+                        }}
                         placeholder="4"
                         className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-sm"
                       />
@@ -796,12 +1499,40 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
                         min={1}
                         max={31}
                         value={paymentDay}
-                        onChange={(e) => setPaymentDay(e.target.value)}
+                        onChange={(e) => {
+                          setPaymentDay(e.target.value);
+                          setPaymentDayManual(true);
+                        }}
                         placeholder="24"
                         className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-sm"
                       />
                     </div>
                   </div>
+
+                  {paymentSuggestion && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 text-[11px] text-sky-800 dark:text-sky-200">
+                      <span>
+                        Sugerencia (+20 días hábiles):{" "}
+                        <strong>día {paymentSuggestion.paymentDay}</strong> (
+                        {formatShortDateEs(paymentSuggestion.paymentDate)})
+                        {paymentSuggestion.cutoffShifted || paymentSuggestion.paymentShifted
+                          ? " • ajustado por día inhábil"
+                          : ""}
+                      </span>
+                      {paymentDay !== String(paymentSuggestion.paymentDay) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentDay(String(paymentSuggestion.paymentDay));
+                            setPaymentDayManual(false);
+                          }}
+                          className="font-semibold underline shrink-0 cursor-pointer"
+                        >
+                          Aplicar
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -842,30 +1573,69 @@ export default function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
               )}
 
               <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-                  Color
-                </label>
-                <div className="flex gap-2">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs text-slate-500 dark:text-slate-400">
+                    Color{" "}
+                    <span className="font-mono text-[11px] text-slate-400">
+                      ({color.toUpperCase()})
+                    </span>
+                  </label>
+                  {detectAutoColor(type, institution, name) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const auto = detectAutoColor(type, institution, name);
+                        if (auto) {
+                          setColor(auto);
+                          setColorManual(false);
+                        }
+                      }}
+                      className="text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      Usar color automático
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   {COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
-                      onClick={() => setColor(c)}
-                      className={`w-8 h-8 rounded-full transition cursor-pointer ${
-                        color === c
+                      onClick={() => {
+                        setColor(c);
+                        setColorManual(true);
+                      }}
+                      className={`w-7 h-7 rounded-full transition cursor-pointer border border-black/10 dark:border-white/15 ${
+                        color.toUpperCase() === c.toUpperCase()
                           ? "ring-2 ring-slate-900 dark:ring-white ring-offset-2 ring-offset-white dark:ring-offset-slate-900"
                           : ""
                       }`}
                       style={{ backgroundColor: c }}
+                      title={c}
                     />
                   ))}
+                  <label
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                    title="Elegir cualquier color personalizado"
+                  >
+                    <input
+                      type="color"
+                      value={color}
+                      onChange={(e) => {
+                        setColor(e.target.value.toUpperCase());
+                        setColorManual(true);
+                      }}
+                      className="w-4 h-4 rounded-full border-0 p-0 bg-transparent cursor-pointer"
+                    />
+                    Más colores
+                  </label>
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
+                disabled={loading || imageProcessing}
+                className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {editingId ? "Guardar cambios" : "Guardar cuenta"}

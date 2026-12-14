@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -107,6 +107,13 @@ function initSchema(db: Database.Database) {
       annual_fee_month INTEGER,
       min_balance_cents INTEGER NOT NULL DEFAULT 0,
       account_role TEXT NOT NULL DEFAULT 'general',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      clabe TEXT NOT NULL DEFAULT '',
+      account_number TEXT NOT NULL DEFAULT '',
+      client_number TEXT NOT NULL DEFAULT '',
+      bank_username TEXT NOT NULL DEFAULT '',
+      branch_office TEXT NOT NULL DEFAULT '',
+      card_image TEXT NOT NULL DEFAULT '',
       color TEXT NOT NULL DEFAULT '#3b82f6',
       is_archived INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -153,6 +160,14 @@ function initSchema(db: Database.Database) {
       monthly_limit_cents INTEGER NOT NULL CHECK (monthly_limit_cents > 0),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS security_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   runMigrations(db);
@@ -181,6 +196,37 @@ function runMigrations(db: Database.Database) {
   if (!hasAccCol("account_role")) {
     db.exec("ALTER TABLE accounts ADD COLUMN account_role TEXT NOT NULL DEFAULT 'general'");
   }
+  if (!hasAccCol("sort_order")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!hasAccCol("clabe")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN clabe TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("account_number")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN account_number TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("client_number")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN client_number TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("bank_username")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN bank_username TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("branch_office")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN branch_office TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("card_image")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN card_image TEXT NOT NULL DEFAULT ''");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS security_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 
   const txCols = db.prepare("PRAGMA table_info(transactions)").all() as Array<{ name: string }>;
   const hasTxCol = (name: string) => txCols.some((c) => c.name === name);

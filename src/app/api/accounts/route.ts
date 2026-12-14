@@ -5,6 +5,8 @@ import { parseMoneyToCents } from "@/lib/format";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
+const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "savings", "investment"]);
+const VALID_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 export async function GET(req: Request) {
   const user = await getSessionUser();
@@ -18,7 +20,7 @@ export async function GET(req: Request) {
     .prepare(
       `SELECT * FROM accounts ${
         includeArchived ? "" : "WHERE is_archived = 0"
-      } ORDER BY type ASC, id ASC`
+      } ORDER BY sort_order ASC, id ASC`
     )
     .all();
 
@@ -45,6 +47,12 @@ export async function POST(req: Request) {
     annualFeeMonth?: number | null;
     minBalance?: string | number;
     accountRole?: string;
+    clabe?: string;
+    accountNumber?: string;
+    clientNumber?: string;
+    bankUsername?: string;
+    branchOffice?: string;
+    cardImage?: string;
     color?: string;
   };
   try {
@@ -60,6 +68,30 @@ export async function POST(req: Request) {
       { error: "Nombre y tipo de cuenta válidos son requeridos." },
       { status: 400 }
     );
+  }
+
+  const clabe = (body.clabe || "").replace(/\D/g, "").slice(0, 18);
+  if (CLABE_REQUIRED_TYPES.has(type) && clabe.length !== 18) {
+    return NextResponse.json(
+      { error: "La CLABE interbancaria es obligatoria y debe tener 18 dígitos." },
+      { status: 400 }
+    );
+  }
+  if (clabe.length > 0 && clabe.length !== 18) {
+    return NextResponse.json(
+      { error: "La CLABE interbancaria debe tener exactamente 18 dígitos." },
+      { status: 400 }
+    );
+  }
+
+  const cardImage = (body.cardImage || "").trim();
+  if (cardImage !== "") {
+    if (cardImage.length > 240_000 || !VALID_IMAGE_DATA_URL.test(cardImage)) {
+      return NextResponse.json(
+        { error: "Imagen de tarjeta inválida o demasiado pesada (máx 180 KB)." },
+        { status: 400 }
+      );
+    }
   }
 
   let balanceCents = 0;
@@ -106,16 +138,27 @@ export async function POST(req: Request) {
       : 0;
   const accountRole =
     body.accountRole && VALID_ROLES.has(body.accountRole) ? body.accountRole : "general";
+  const accountNumber = (body.accountNumber || "").trim().slice(0, 40);
+  const clientNumber = (body.clientNumber || "").trim().slice(0, 40);
+  const bankUsername = (body.bankUsername || "").trim().slice(0, 60);
+  const branchOffice = (body.branchOffice || "").trim().slice(0, 60);
   const color = /^#[0-9a-fA-F]{6}$/.test(body.color || "") ? body.color! : "#3b82f6";
 
   const db = getDb();
+  const nextSort = (
+    db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 as next FROM accounts").get() as {
+      next: number;
+    }
+  ).next;
+
   const result = db
     .prepare(
       `INSERT INTO accounts (
         name, type, institution, last4, currency, balance_cents, credit_limit_cents,
         cutoff_day, payment_day, annual_rate, exchange_rate,
-        annual_fee_cents, annual_fee_month, min_balance_cents, account_role, color
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        annual_fee_cents, annual_fee_month, min_balance_cents, account_role,
+        sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -133,6 +176,13 @@ export async function POST(req: Request) {
       annualFeeMonth,
       minBalanceCents,
       accountRole,
+      nextSort,
+      clabe,
+      accountNumber,
+      clientNumber,
+      bankUsername,
+      branchOffice,
+      cardImage,
       color
     );
 

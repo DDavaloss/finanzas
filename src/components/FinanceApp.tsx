@@ -26,9 +26,9 @@ import { Account, Category, DashboardData, Transaction, TxType } from "@/types/f
 import {
   formatMoney,
   getCurrentMonthPrefix,
-  getDaysUntilDayOfMonth,
   MONTH_NAMES_ES,
 } from "@/lib/format";
+import { formatShortDateEs, getNextCardCycleInfo } from "@/lib/mx-calendar";
 import TransactionModal from "./TransactionModal";
 import AccountsTab from "./AccountsTab";
 import SecurityTab from "./SecurityTab";
@@ -198,8 +198,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const creditCards = accounts
     .filter((a) => a.type === "credit")
     .sort((a, b) => {
-      const da = a.payment_day ? getDaysUntilDayOfMonth(a.payment_day) : 999;
-      const db = b.payment_day ? getDaysUntilDayOfMonth(b.payment_day) : 999;
+      const da = getNextCardCycleInfo(a.cutoff_day, a.payment_day).daysToPayment ?? 999;
+      const db = getNextCardCycleInfo(b.cutoff_day, b.payment_day).daysToPayment ?? 999;
       return da - db;
     });
   const currentMonthNum = new Date().getMonth() + 1;
@@ -472,14 +472,24 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                               className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5"
                             >
                               <div className="flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
-                                    {tx.description}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                    {tx.date} • {tx.account_name}
-                                    {tx.reimbursed_by ? ` • Paga: ${tx.reimbursed_by}` : ""}
-                                  </p>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {tx.account_card_image && (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={tx.account_card_image}
+                                      alt={tx.account_name}
+                                      className="w-9 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                                      {tx.description}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                      {tx.date} • {tx.account_name}
+                                      {tx.reimbursed_by ? ` • Paga: ${tx.reimbursed_by}` : ""}
+                                    </p>
+                                  </div>
                                 </div>
                                 <div className="flex items-center gap-2.5 shrink-0">
                                   <span className="text-sm font-mono font-semibold text-amber-700 dark:text-amber-300">
@@ -540,12 +550,9 @@ export default function FinanceApp({ user }: FinanceAppProps) {
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {creditCards.map((card) => {
-                          const daysToPay = card.payment_day
-                            ? getDaysUntilDayOfMonth(card.payment_day)
-                            : null;
-                          const daysToCut = card.cutoff_day
-                            ? getDaysUntilDayOfMonth(card.cutoff_day)
-                            : null;
+                          const cycle = getNextCardCycleInfo(card.cutoff_day, card.payment_day);
+                          const daysToPay = cycle.daysToPayment;
+                          const daysToCut = cycle.daysToCutoff;
                           const isAnnualDueSoon =
                             card.annual_fee_cents > 0 &&
                             (card.annual_fee_month === currentMonthNum ||
@@ -573,21 +580,31 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                               className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                                    {card.name}
-                                    {card.last4 && (
-                                      <span className="text-slate-500 dark:text-slate-400 font-mono text-xs ml-1.5">
-                                        ••{card.last4}
-                                      </span>
-                                    )}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    Deuda:{" "}
-                                    <strong className="text-rose-600 dark:text-rose-300 font-mono">
-                                      {formatMoney(card.balance_cents, card.currency)}
-                                    </strong>
-                                  </p>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {card.card_image && (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={card.card_image}
+                                      alt={card.name}
+                                      className="w-11 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                      {card.name}
+                                      {card.last4 && (
+                                        <span className="text-slate-500 dark:text-slate-400 font-mono text-xs ml-1.5">
+                                          ••{card.last4}
+                                        </span>
+                                      )}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      Deuda:{" "}
+                                      <strong className="text-rose-600 dark:text-rose-300 font-mono">
+                                        {formatMoney(card.balance_cents, card.currency)}
+                                      </strong>
+                                    </p>
+                                  </div>
                                 </div>
                                 {daysToPay !== null && (
                                   <span
@@ -610,8 +627,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                 <div>
                                   <span className="text-slate-500 block">Corte</span>
                                   <span className="text-slate-800 dark:text-slate-200 font-medium">
-                                    {card.cutoff_day
-                                      ? `Día ${card.cutoff_day} (${daysToCut}d)`
+                                    {cycle.cutoffDate
+                                      ? `${formatShortDateEs(cycle.cutoffDate)} (${daysToCut}d)`
                                       : "Sin definir"}
                                   </span>
                                 </div>
@@ -626,7 +643,9 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                         : "text-slate-800 dark:text-slate-200"
                                     }`}
                                   >
-                                    {card.payment_day ? `Día ${card.payment_day}` : "Sin definir"}
+                                    {cycle.paymentDate
+                                      ? formatShortDateEs(cycle.paymentDate)
+                                      : "Sin definir"}
                                   </span>
                                 </div>
                                 <div>
@@ -642,6 +661,20 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                   </span>
                                 </div>
                               </div>
+
+                              {cycle.purchaseTip && (
+                                <p
+                                  className={`text-[11px] px-2.5 py-1.5 rounded-xl border ${
+                                    cycle.purchaseTip.tone === "ideal"
+                                      ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-800 dark:text-emerald-200"
+                                      : cycle.purchaseTip.tone === "wait"
+                                      ? "bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/25 text-amber-800 dark:text-amber-200"
+                                      : "bg-sky-50 dark:bg-sky-500/10 border-sky-200 dark:border-sky-500/25 text-sky-800 dark:text-sky-200"
+                                  }`}
+                                >
+                                  {cycle.purchaseTip.text}
+                                </p>
+                              )}
                             </div>
                           );
                         })}
@@ -739,18 +772,28 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                               className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                                      {tx.description}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {tx.account_card_image && (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={tx.account_card_image}
+                                      alt={tx.account_name}
+                                      className="w-9 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                        {tx.description}
+                                      </p>
+                                      <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
+                                        {tx.installments_current}/{tx.installments_total} MSI
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                      {tx.account_name} • Total: {formatMoney(tx.amount_cents, curr)}
                                     </p>
-                                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
-                                      {tx.installments_current}/{tx.installments_total} MSI
-                                    </span>
                                   </div>
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                    {tx.account_name} • Total: {formatMoney(tx.amount_cents, curr)}
-                                  </p>
                                 </div>
                                 <button
                                   onClick={() => handleMsiAction(tx)}
@@ -860,24 +903,34 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                 key={tx.id}
                                 className="py-3 flex items-center justify-between gap-3"
                               >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
-                                      {tx.description}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {tx.account_card_image && (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={tx.account_card_image}
+                                      alt={tx.account_name}
+                                      className="w-9 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                                        {tx.description}
+                                      </p>
+                                      {tx.installments_total > 1 && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                          {tx.msi_active === 0
+                                            ? "MSI Liquidado"
+                                            : `${tx.installments_current}/${tx.installments_total} MSI`}
+                                        </span>
+                                      )}
+                                      {renderReimbBadge(tx)}
+                                    </div>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                      {tx.date} • {tx.account_name}
+                                      {tx.category_name ? ` • ${tx.category_name}` : ""}
                                     </p>
-                                    {tx.installments_total > 1 && (
-                                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                                        {tx.msi_active === 0
-                                          ? "MSI Liquidado"
-                                          : `${tx.installments_current}/${tx.installments_total} MSI`}
-                                      </span>
-                                    )}
-                                    {renderReimbBadge(tx)}
                                   </div>
-                                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                    {tx.date} • {tx.account_name}
-                                    {tx.category_name ? ` • ${tx.category_name}` : ""}
-                                  </p>
                                 </div>
                                 <div className="text-right">
                                   <span
@@ -972,49 +1025,59 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                             className="p-4 space-y-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/30 transition"
                           >
                             <div className="flex items-center justify-between gap-3">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <p className="font-medium text-slate-900 dark:text-white text-sm truncate">
-                                    {tx.description}
-                                  </p>
-                                  {tx.installments_total > 1 && (
-                                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                                      {tx.msi_active === 0
-                                        ? "MSI Liquidado"
-                                        : `${tx.installments_current}/${tx.installments_total} MSI`}
-                                    </span>
-                                  )}
-                                  {tx.installments_total > 1 && tx.msi_active === 1 && (
-                                    <button
-                                      onClick={() => handleMsiAction(tx)}
-                                      disabled={updatingMsiId === tx.id}
-                                      className="px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
-                                    >
-                                      {updatingMsiId === tx.id
-                                        ? "..."
-                                        : isLastMsi
-                                        ? "Liquidar"
-                                        : "+1 mes"}
-                                    </button>
-                                  )}
-                                  {renderReimbBadge(tx)}
-                                  {tx.type === "expense" &&
-                                    tx.is_reimbursable === 1 &&
-                                    tx.reimbursement_status === "pending" && (
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                {tx.account_card_image && (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={tx.account_card_image}
+                                    alt={tx.account_name}
+                                    className="w-10 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <p className="font-medium text-slate-900 dark:text-white text-sm truncate">
+                                      {tx.description}
+                                    </p>
+                                    {tx.installments_total > 1 && (
+                                      <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                        {tx.msi_active === 0
+                                          ? "MSI Liquidado"
+                                          : `${tx.installments_current}/${tx.installments_total} MSI`}
+                                      </span>
+                                    )}
+                                    {tx.installments_total > 1 && tx.msi_active === 1 && (
                                       <button
-                                        onClick={() => startCollect(tx.id)}
-                                        className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-[10px] font-semibold cursor-pointer"
+                                        onClick={() => handleMsiAction(tx)}
+                                        disabled={updatingMsiId === tx.id}
+                                        className="px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                                       >
-                                        {isCollecting ? "Cancelar" : "Cobrar"}
+                                        {updatingMsiId === tx.id
+                                          ? "..."
+                                          : isLastMsi
+                                          ? "Liquidar"
+                                          : "+1 mes"}
                                       </button>
                                     )}
+                                    {renderReimbBadge(tx)}
+                                    {tx.type === "expense" &&
+                                      tx.is_reimbursable === 1 &&
+                                      tx.reimbursement_status === "pending" && (
+                                        <button
+                                          onClick={() => startCollect(tx.id)}
+                                          className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-[10px] font-semibold cursor-pointer"
+                                        >
+                                          {isCollecting ? "Cancelar" : "Cobrar"}
+                                        </button>
+                                      )}
+                                  </div>
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                    {tx.date} • {tx.account_name}
+                                    {tx.to_account_name ? ` → ${tx.to_account_name}` : ""}
+                                    {tx.category_name ? ` • ${tx.category_name}` : ""}
+                                    {tx.merchant ? ` • ${tx.merchant}` : ""}
+                                  </p>
                                 </div>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                                  {tx.date} • {tx.account_name}
-                                  {tx.to_account_name ? ` → ${tx.to_account_name}` : ""}
-                                  {tx.category_name ? ` • ${tx.category_name}` : ""}
-                                  {tx.merchant ? ` • ${tx.merchant}` : ""}
-                                </p>
                               </div>
 
                               <div className="flex items-center gap-3">
@@ -1085,7 +1148,11 @@ export default function FinanceApp({ user }: FinanceAppProps) {
               )}
 
               {tab === "accounts" && (
-                <AccountsTab accounts={accounts} onRefresh={loadData} />
+                <AccountsTab
+                  accounts={accounts}
+                  totpEnabled={user.totpEnabled}
+                  onRefresh={loadData}
+                />
               )}
 
               {tab === "security" && (

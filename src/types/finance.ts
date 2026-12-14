@@ -20,6 +20,13 @@ export interface Account {
   annual_fee_month: number | null;
   min_balance_cents: number;
   account_role: AccountRole;
+  sort_order: number;
+  clabe: string;
+  account_number: string;
+  client_number: string;
+  bank_username: string;
+  branch_office: string;
+  card_image: string;
   color: string;
   is_archived: number;
 }
@@ -57,6 +64,7 @@ export interface Transaction {
   account_last4: string;
   account_currency: string;
   account_exchange_rate: number;
+  account_card_image: string;
   to_account_name: string | null;
   to_account_type: AccountType | null;
   category_name: string | null;

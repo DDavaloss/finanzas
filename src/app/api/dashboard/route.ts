@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   const db = getDb();
 
   const accounts = db
-    .prepare("SELECT * FROM accounts WHERE is_archived = 0 ORDER BY type ASC, id ASC")
+    .prepare("SELECT * FROM accounts WHERE is_archived = 0 ORDER BY sort_order ASC, id ASC")
     .all() as Array<{
     id: number;
     name: string;
@@ -73,6 +73,7 @@ export async function GET(req: Request) {
       `SELECT t.*,
               a.name as account_name, a.type as account_type, a.color as account_color, a.last4 as account_last4,
               a.currency as account_currency, a.exchange_rate as account_exchange_rate,
+              a.card_image as account_card_image,
               ta.name as to_account_name, ta.type as to_account_type,
               c.name as category_name, c.color as category_color
        FROM transactions t
@@ -157,6 +158,7 @@ export async function GET(req: Request) {
       `SELECT t.*,
               a.name as account_name, a.type as account_type, a.color as account_color, a.last4 as account_last4,
               a.currency as account_currency, a.exchange_rate as account_exchange_rate,
+              a.card_image as account_card_image,
               ta.name as to_account_name, ta.type as to_account_type,
               c.name as category_name, c.color as category_color
        FROM transactions t
@@ -217,6 +219,7 @@ export async function GET(req: Request) {
       `SELECT t.*,
               a.name as account_name, a.type as account_type, a.color as account_color, a.last4 as account_last4,
               a.currency as account_currency, a.exchange_rate as account_exchange_rate,
+              a.card_image as account_card_image,
               ta.name as to_account_name, ta.type as to_account_type,
               c.name as category_name, c.color as category_color
        FROM transactions t

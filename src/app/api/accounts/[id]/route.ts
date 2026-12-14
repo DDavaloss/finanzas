@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, verifyPassword, verifyTotpCode } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
+const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "savings", "investment"]);
+const VALID_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 export async function PATCH(
   req: Request,
@@ -42,6 +44,14 @@ export async function PATCH(
     annualFeeMonth?: number | null;
     minBalance?: number;
     accountRole?: string;
+    clabe?: string;
+    accountNumber?: string;
+    clientNumber?: string;
+    bankUsername?: string;
+    branchOffice?: string;
+    cardImage?: string;
+    securityCode?: string;
+    securityPassword?: string;
     color?: string;
     isArchived?: boolean;
   };
@@ -68,6 +78,73 @@ export async function PATCH(
     body.currency !== undefined
       ? body.currency.trim().toUpperCase().slice(0, 6) || "MXN"
       : (existing.currency as string);
+
+  const existingClabe = String(existing.clabe || "");
+  const nextClabe =
+    body.clabe !== undefined
+      ? body.clabe.replace(/\D/g, "").slice(0, 18)
+      : existingClabe;
+
+  if (CLABE_REQUIRED_TYPES.has(type) && nextClabe.length !== 18) {
+    return NextResponse.json(
+      { error: "La CLABE interbancaria es obligatoria y debe tener 18 dígitos." },
+      { status: 400 }
+    );
+  }
+  if (nextClabe.length > 0 && nextClabe.length !== 18) {
+    return NextResponse.json(
+      { error: "La CLABE interbancaria debe tener exactamente 18 dígitos." },
+      { status: 400 }
+    );
+  }
+
+  const clabeChanged = existingClabe !== "" && nextClabe !== existingClabe;
+  if (clabeChanged) {
+    const userRow = db
+      .prepare("SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?")
+      .get(user.id) as
+      | { password_hash: string; totp_secret: string | null; totp_enabled: number }
+      | undefined;
+
+    if (!userRow) {
+      return NextResponse.json({ error: "Usuario no encontrado" }, { status: 401 });
+    }
+
+    if (userRow.totp_enabled === 1 && userRow.totp_secret) {
+      if (!verifyTotpCode(userRow.totp_secret, body.securityCode || "")) {
+        return NextResponse.json(
+          {
+            error:
+              "Código 2FA inválido o faltante. Se requiere verificación de 2 pasos para cambiar la CLABE.",
+          },
+          { status: 403 }
+        );
+      }
+    } else if (!verifyPassword(body.securityPassword || "", userRow.password_hash)) {
+      return NextResponse.json(
+        {
+          error:
+            "Contraseña incorrecta. Se requiere verificación de seguridad para cambiar la CLABE.",
+        },
+        { status: 403 }
+      );
+    }
+  }
+
+  let cardImage = String(existing.card_image || "");
+  if (body.cardImage !== undefined) {
+    const trimmedImg = body.cardImage.trim();
+    if (trimmedImg !== "") {
+      if (trimmedImg.length > 240_000 || !VALID_IMAGE_DATA_URL.test(trimmedImg)) {
+        return NextResponse.json(
+          { error: "Imagen de tarjeta inválida o demasiado pesada (máx 180 KB)." },
+          { status: 400 }
+        );
+      }
+    }
+    cardImage = trimmedImg;
+  }
+
   const balanceCents =
     body.balance !== undefined && Number.isFinite(Number(body.balance))
       ? Math.round(Number(body.balance) * 100)
@@ -116,6 +193,22 @@ export async function PATCH(
     body.accountRole !== undefined && VALID_ROLES.has(body.accountRole)
       ? body.accountRole
       : (existing.account_role as string);
+  const accountNumber =
+    body.accountNumber !== undefined
+      ? body.accountNumber.trim().slice(0, 40)
+      : String(existing.account_number || "");
+  const clientNumber =
+    body.clientNumber !== undefined
+      ? body.clientNumber.trim().slice(0, 40)
+      : String(existing.client_number || "");
+  const bankUsername =
+    body.bankUsername !== undefined
+      ? body.bankUsername.trim().slice(0, 60)
+      : String(existing.bank_username || "");
+  const branchOffice =
+    body.branchOffice !== undefined
+      ? body.branchOffice.trim().slice(0, 60)
+      : String(existing.branch_office || "");
   const color =
     body.color && /^#[0-9a-fA-F]{6}$/.test(body.color)
       ? body.color
@@ -127,33 +220,51 @@ export async function PATCH(
         : 0
       : (existing.is_archived as number);
 
-  db.prepare(
-    `UPDATE accounts
-     SET name = ?, type = ?, institution = ?, last4 = ?, currency = ?, balance_cents = ?, credit_limit_cents = ?,
-         cutoff_day = ?, payment_day = ?, annual_rate = ?, exchange_rate = ?,
-         annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
-         color = ?, is_archived = ?
-     WHERE id = ?`
-  ).run(
-    name,
-    type,
-    institution,
-    last4,
-    currency,
-    balanceCents,
-    creditLimitCents,
-    cutoffDay,
-    paymentDay,
-    annualRate,
-    exchangeRate,
-    annualFeeCents,
-    annualFeeMonth,
-    minBalanceCents,
-    accountRole,
-    color,
-    isArchived,
-    accountId
-  );
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE accounts
+       SET name = ?, type = ?, institution = ?, last4 = ?, currency = ?, balance_cents = ?, credit_limit_cents = ?,
+           cutoff_day = ?, payment_day = ?, annual_rate = ?, exchange_rate = ?,
+           annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
+           clabe = ?, account_number = ?, client_number = ?, bank_username = ?, branch_office = ?, card_image = ?,
+           color = ?, is_archived = ?
+       WHERE id = ?`
+    ).run(
+      name,
+      type,
+      institution,
+      last4,
+      currency,
+      balanceCents,
+      creditLimitCents,
+      cutoffDay,
+      paymentDay,
+      annualRate,
+      exchangeRate,
+      annualFeeCents,
+      annualFeeMonth,
+      minBalanceCents,
+      accountRole,
+      nextClabe,
+      accountNumber,
+      clientNumber,
+      bankUsername,
+      branchOffice,
+      cardImage,
+      color,
+      isArchived,
+      accountId
+    );
+
+    if (clabeChanged) {
+      db.prepare(
+        "INSERT INTO security_logs (user_id, action, details) VALUES (?, 'CLABE_CHANGE', ?)"
+      ).run(
+        user.id,
+        `Cuenta #${accountId} (${name}): CLABE terminación ••${existingClabe.slice(-4)} → ••${nextClabe.slice(-4)}`
+      );
+    }
+  })();
 
   const updated = db.prepare("SELECT * FROM accounts WHERE id = ?").get(accountId);
   return NextResponse.json({ account: updated });
