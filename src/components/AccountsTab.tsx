@@ -30,7 +30,14 @@ import {
   GripVertical,
 } from "lucide-react";
 import { Account, AccountRole, AccountType } from "@/types/finance";
-import { calculateYieldCents, formatMoney, MONTH_NAMES_ES } from "@/lib/format";
+import {
+  calculateYieldCents,
+  formatClabe,
+  formatMoney,
+  maskSensitiveText,
+  MONTH_NAMES_ES,
+} from "@/lib/format";
+import { usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
   getNextCardCycleInfo,
@@ -59,7 +66,7 @@ const ROLE_LABELS: Record<AccountRole, string> = {
   yield: "SOFIPO",
 };
 
-const CLABE_REQUIRED_TYPES = new Set<AccountType>(["debit", "credit", "savings", "investment"]);
+const CLABE_REQUIRED_TYPES = new Set<AccountType>(["debit", "credit", "investment"]);
 const PRESET_CURRENCIES = ["MXN", "USD", "EUR", "CAD", "GBP", "JPY", "CHF", "USDT", "BTC", "ETH"];
 const COLORS = [
   "#00529B",
@@ -105,11 +112,6 @@ function detectAutoColor(accType: AccountType, inst: string, accName: string): s
     }
   }
   return null;
-}
-
-function formatClabe(clabe: string): string {
-  const digits = clabe.replace(/\D/g, "");
-  return digits.replace(/(\d{4})(\d{4})(\d{4})(\d{4})(\d{2})/, "$1 $2 $3 $4 $5");
 }
 
 async function resizeCardImage(file: File): Promise<string> {
@@ -162,6 +164,7 @@ async function resizeCardImage(file: File): Promise<string> {
 }
 
 export default function AccountsTab({ accounts, totpEnabled, onRefresh }: AccountsTabProps) {
+  const privacyMode = usePrivacyMode();
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -203,6 +206,9 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [expandedDetailsId, setExpandedDetailsId] = useState<number | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareName, setShareName] = useState("Daniel Davalos G.");
+  const [selectedShareIds, setSelectedShareIds] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveCurrency =
@@ -211,6 +217,9 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
       : currencyChoice;
 
   const isClabeRequired = CLABE_REQUIRED_TYPES.has(type);
+  const accountsWithClabe = accounts.filter((a) => Boolean(a.clabe) && a.id !== editingId);
+  const canEditClabeField =
+    editingId === null || originalClabe === "" || unlockClabeEdit;
   const needsClabeSecurityCheck =
     editingId !== null && originalClabe !== "" && unlockClabeEdit && clabe !== originalClabe;
 
@@ -519,7 +528,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
 
   function formatAnnualFeeLabel(acc: Account): string {
     if (!acc.annual_fee_cents || acc.annual_fee_cents <= 0) return "Sin anualidad";
-    const feeStr = formatMoney(acc.annual_fee_cents, acc.currency);
+    const feeStr = formatMoney(acc.annual_fee_cents, acc.currency, privacyMode);
     if (acc.annual_fee_month === 0) return `Anualidad: ${feeStr} (mensual)`;
     if (
       acc.annual_fee_month !== null &&
@@ -535,9 +544,54 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   const previewYield = calculateYieldCents(previewBalanceCents, Number(annualRate) || 0);
   const previewMxnCents = Math.round(previewBalanceCents * (Number(exchangeRate) || 1));
 
+  const accountsWithAnyClabe = accounts.filter((a) => Boolean(a.clabe));
+  const nonCreditWithClabe = accountsWithAnyClabe.filter((a) => a.type !== "credit");
+  const hasMixedClabeTypes =
+    nonCreditWithClabe.length > 0 && nonCreditWithClabe.length < accountsWithAnyClabe.length;
+
+  function openShareModal() {
+    setSelectedShareIds(accountsWithAnyClabe.map((a) => a.id));
+    setShowShareModal(true);
+  }
+
+  function toggleShareAccount(id: number) {
+    setSelectedShareIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function formatAccountShareTitle(acc: Account): string {
+    const inst = acc.institution.trim();
+    const accName = acc.name.trim();
+    if (inst && accName && inst.toLowerCase() !== accName.toLowerCase()) {
+      return `${inst} (${accName})`;
+    }
+    return inst || accName;
+  }
+
+  const selectedShareAccounts = accountsWithAnyClabe.filter((a) =>
+    selectedShareIds.includes(a.id)
+  );
+
+  function buildShareText(masked: boolean): string {
+    if (selectedShareAccounts.length === 0) return "";
+    const holder = shareName.trim() || "Daniel Davalos G.";
+    const entries = selectedShareAccounts.map(
+      (acc) =>
+        `${formatAccountShareTitle(acc)}\n${
+          masked ? formatClabe(acc.clabe, true) : acc.clabe
+        }`
+    );
+    return `${holder}\n\n${entries.join("\n\n")}`;
+  }
+
+  const realShareText = buildShareText(false);
+  const previewShareText = buildShareText(privacyMode);
+  const bulkWhatsappHref = `https://wa.me/?text=${encodeURIComponent(realShareText)}`;
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white">
             Cuentas y Tarjetas
@@ -546,12 +600,24 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
             Arrastra o usa ↑↓ para ordenar • CLABE, WhatsApp, días hábiles e imágenes
           </p>
         </div>
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer shrink-0"
-        >
-          <Plus className="w-4 h-4" /> Agregar
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {accountsWithAnyClabe.length > 0 && (
+            <button
+              type="button"
+              onClick={openShareModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold transition cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-emerald-500" />
+              Compartir CLABEs
+            </button>
+          )}
+          <button
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Agregar
+          </button>
+        </div>
       </div>
 
       {accounts.length === 0 ? (
@@ -708,12 +774,13 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           : "text-slate-900 dark:text-white"
                       }`}
                     >
-                      {formatMoney(acc.balance_cents, acc.currency)}
+                      {formatMoney(acc.balance_cents, acc.currency, privacyMode)}
                     </p>
 
                     {acc.currency !== "MXN" && (
                       <p className="text-xs text-sky-600 dark:text-sky-400/90 mt-1 font-mono">
-                        ≈ {formatMoney(mxnEquivCents, "MXN")} MXN (TC: {acc.exchange_rate})
+                        ≈ {formatMoney(mxnEquivCents, "MXN", privacyMode)} MXN (TC:{" "}
+                        {acc.exchange_rate})
                       </p>
                     )}
                   </div>
@@ -726,7 +793,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           CLABE Interbancaria
                         </span>
                         <span className="block text-xs font-mono text-slate-800 dark:text-slate-200 truncate">
-                          {formatClabe(acc.clabe)}
+                          {formatClabe(acc.clabe, privacyMode)}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -785,7 +852,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               <div className="min-w-0">
                                 <span className="text-slate-400 block">No. Cuenta</span>
                                 <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
-                                  {acc.account_number}
+                                  {maskSensitiveText(acc.account_number, privacyMode)}
                                 </span>
                               </div>
                               <button
@@ -808,7 +875,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               <div className="min-w-0">
                                 <span className="text-slate-400 block">No. Cliente</span>
                                 <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
-                                  {acc.client_number}
+                                  {maskSensitiveText(acc.client_number, privacyMode)}
                                 </span>
                               </div>
                               <button
@@ -830,7 +897,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                             <div className="min-w-0">
                               <span className="text-slate-400 block">Usuario</span>
                               <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
-                                {acc.bank_username}
+                                {maskSensitiveText(acc.bank_username, privacyMode)}
                               </span>
                             </div>
                           )}
@@ -853,20 +920,30 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-[11px] font-medium">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           Faltan{" "}
-                          {formatMoney(acc.min_balance_cents - acc.balance_cents, acc.currency)}{" "}
-                          para el mínimo ({formatMoney(acc.min_balance_cents, acc.currency)})
+                          {formatMoney(
+                            acc.min_balance_cents - acc.balance_cents,
+                            acc.currency,
+                            privacyMode
+                          )}{" "}
+                          para el mínimo (
+                          {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
                         </p>
                       ) : acc.annual_rate === 0 && acc.balance_cents > acc.min_balance_cents ? (
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-sky-700 dark:text-sky-300 text-[11px] font-medium">
                           <Lightbulb className="w-3.5 h-3.5 shrink-0" />
                           Excedente sin rendimiento:{" "}
-                          {formatMoney(acc.balance_cents - acc.min_balance_cents, acc.currency)}{" "}
-                          (mínimo {formatMoney(acc.min_balance_cents, acc.currency)})
+                          {formatMoney(
+                            acc.balance_cents - acc.min_balance_cents,
+                            acc.currency,
+                            privacyMode
+                          )}{" "}
+                          (mínimo {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
                         </p>
                       ) : (
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          Cumple mínimo ({formatMoney(acc.min_balance_cents, acc.currency)})
+                          Cumple mínimo (
+                          {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
                         </p>
                       )}
                     </div>
@@ -893,19 +970,19 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Diario</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.dailyCents, acc.currency)}
+                            +{formatMoney(accYield.dailyCents, acc.currency, privacyMode)}
                           </p>
                         </div>
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Mensual</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.monthlyCents, acc.currency)}
+                            +{formatMoney(accYield.monthlyCents, acc.currency, privacyMode)}
                           </p>
                         </div>
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Anual</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.annualCents, acc.currency)}
+                            +{formatMoney(accYield.annualCents, acc.currency, privacyMode)}
                           </p>
                         </div>
                       </div>
@@ -922,7 +999,8 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               Disponible:{" "}
                               {formatMoney(
                                 Math.max(0, acc.credit_limit_cents - acc.balance_cents),
-                                acc.currency
+                                acc.currency,
+                                privacyMode
                               )}
                             </span>
                           </div>
@@ -1193,17 +1271,51 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                   )}
                 </div>
 
+                {type === "savings" && (
+                  <div className="space-y-1.5">
+                    {accountsWithClabe.length > 0 && canEditClabeField && (
+                      <div>
+                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                          Vincular CLABE de otra cuenta (opcional)
+                        </label>
+                        <select
+                          value={accountsWithClabe.find((a) => a.clabe === clabe)?.clabe ?? ""}
+                          onChange={(e) => setClabe(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
+                        >
+                          <option value="">Sin vincular / Escribir manualmente</option>
+                          {accountsWithClabe.map((a) => (
+                            <option key={a.id} value={a.clabe}>
+                              {a.name}
+                              {a.last4 ? ` (••${a.last4})` : ""}
+                              {a.institution ? ` — ${a.institution}` : ""} (••{a.clabe.slice(-4)})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      En Ahorro / SOFIPO la CLABE es opcional; puedes dejarla vacía o vincular la
+                      de otra cuenta.
+                    </p>
+                  </div>
+                )}
+
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={18}
                   required={isClabeRequired}
-                  readOnly={editingId !== null && originalClabe !== "" && !unlockClabeEdit}
+                  readOnly={!canEditClabeField}
                   value={clabe}
                   onChange={(e) => setClabe(e.target.value.replace(/\D/g, "").slice(0, 18))}
-                  placeholder="000000000000000000"
+                  placeholder={
+                    isClabeRequired
+                      ? "000000000000000000"
+                      : "Opcional (18 dígitos o vinculada)"
+                  }
                   className={`w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm ${
-                    editingId !== null && originalClabe !== "" && !unlockClabeEdit
+                    !canEditClabeField
                       ? "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400"
                       : "bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                   }`}
@@ -1641,6 +1753,189 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                 {editingId ? "Guardar cambios" : "Guardar cuenta"}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showShareModal && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/75 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 max-h-[92vh] overflow-y-auto shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Compartir CLABEs
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Elige los bancos y cuentas que quieres enviar en un solo mensaje.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                Nombre del titular
+              </label>
+              <input
+                type="text"
+                value={shareName}
+                onChange={(e) => setShareName(e.target.value)}
+                placeholder="Daniel Davalos G."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {selectedShareAccounts.length} de {accountsWithAnyClabe.length} seleccionadas
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedShareIds(accountsWithAnyClabe.map((a) => a.id))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    Todas
+                  </button>
+                  {hasMixedClabeTypes && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedShareIds(nonCreditWithClabe.map((a) => a.id))}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      Solo débito / ahorro
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedShareIds([])}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Ninguna
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
+                {accountsWithAnyClabe.map((acc) => {
+                  const checked = selectedShareIds.includes(acc.id);
+                  return (
+                    <label
+                      key={acc.id}
+                      className={`flex items-center gap-3 p-2.5 rounded-2xl border transition cursor-pointer ${
+                        checked
+                          ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/35"
+                          : "bg-slate-50 dark:bg-slate-950/70 border-slate-200 dark:border-slate-800 opacity-75 hover:opacity-100"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleShareAccount(acc.id)}
+                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-500 focus:ring-emerald-500 shrink-0"
+                      />
+                      {acc.card_image ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={acc.card_image}
+                          alt={acc.name}
+                          className="w-10 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                        />
+                      ) : (
+                        <div
+                          className="w-10 aspect-[86/53] rounded flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: `${acc.color}25`, color: acc.color }}
+                        >
+                          {renderIcon(acc.type)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {acc.name}
+                          {acc.last4 ? ` ••${acc.last4}` : ""}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {acc.institution ? `${acc.institution} • ` : ""}
+                          {TYPE_LABELS[acc.type]}
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-700 dark:text-slate-300 truncate">
+                          {formatClabe(acc.clabe, privacyMode)}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Vista previa del mensaje
+                </span>
+                {privacyMode && (
+                  <span className="text-[10px] text-amber-600 dark:text-amber-300">
+                    Al copiar o enviar se incluyen las CLABEs completas
+                  </span>
+                )}
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
+                {selectedShareAccounts.length > 0 ? (
+                  <pre className="whitespace-pre-wrap font-mono text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
+                    {previewShareText}
+                  </pre>
+                ) : (
+                  <p className="text-xs text-slate-400 text-center py-3">
+                    Selecciona al menos una cuenta para generar el mensaje.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={selectedShareAccounts.length === 0}
+                onClick={() => handleCopy("share-multi-clabe", realShareText)}
+                className="py-3 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-45 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                {copiedKey === "share-multi-clabe" ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-500" /> Copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" /> Copiar texto
+                  </>
+                )}
+              </button>
+              {selectedShareAccounts.length > 0 ? (
+                <a
+                  href={bulkWhatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Share2 className="w-4 h-4" /> Enviar por WhatsApp
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="py-3 px-4 rounded-xl bg-emerald-500/40 text-slate-950/60 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 opacity-50 cursor-not-allowed"
+                >
+                  <Share2 className="w-4 h-4" /> Enviar por WhatsApp
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

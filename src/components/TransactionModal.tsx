@@ -1,14 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { X, Loader2, Plus } from "lucide-react";
+import { X, Loader2, Plus, ArrowUpDown } from "lucide-react";
 import { Account, Category, TxType } from "@/types/finance";
 import { formatMoney, getTodayIso } from "@/lib/format";
+import DatePickerEs from "./DatePickerEs";
+import AccountSelect from "./AccountSelect";
 
 interface TransactionModalProps {
   accounts: Account[];
   categories: Category[];
   defaultType?: TxType;
+  defaultToAccountId?: string;
   onClose: () => void;
   onSaved: () => void;
   onCategoryCreated?: (cat: Category) => void;
@@ -16,22 +19,69 @@ interface TransactionModalProps {
 
 type MsiDebtMode = "full" | "remaining" | "already_included";
 
+function resolvePairForType(
+  accounts: Account[],
+  nextType: TxType,
+  preferredFrom?: string,
+  preferredTo?: string
+): { from: string; to: string } {
+  if (accounts.length === 0) return { from: "", to: "" };
+
+  if (nextType === "card_payment") {
+    const creditAccounts = accounts.filter((a) => a.type === "credit");
+    const nonCreditAccounts = accounts.filter((a) => a.type !== "credit");
+    const toPool = creditAccounts.length > 0 ? creditAccounts : accounts;
+    const fromPool = nonCreditAccounts.length > 0 ? nonCreditAccounts : accounts;
+
+    const to =
+      preferredTo && toPool.some((a) => String(a.id) === preferredTo)
+        ? preferredTo
+        : String(toPool[0].id);
+
+    const validFrom = fromPool.filter((a) => String(a.id) !== to);
+    const fallbackFrom = accounts.filter((a) => String(a.id) !== to);
+    const fromCandidate = validFrom.length > 0 ? validFrom : fallbackFrom;
+
+    const from =
+      preferredFrom && fromCandidate.some((a) => String(a.id) === preferredFrom)
+        ? preferredFrom
+        : fromCandidate[0]
+        ? String(fromCandidate[0].id)
+        : "";
+
+    return { from, to };
+  }
+
+  const from =
+    preferredFrom && accounts.some((a) => String(a.id) === preferredFrom)
+      ? preferredFrom
+      : String(accounts[0].id);
+
+  const validTo = accounts.filter((a) => String(a.id) !== from);
+  const to =
+    preferredTo && validTo.some((a) => String(a.id) === preferredTo)
+      ? preferredTo
+      : validTo[0]
+      ? String(validTo[0].id)
+      : "";
+
+  return { from, to };
+}
+
 export default function TransactionModal({
   accounts,
   categories,
   defaultType = "expense",
+  defaultToAccountId,
   onClose,
   onSaved,
   onCategoryCreated,
 }: TransactionModalProps) {
+  const initialPair = resolvePairForType(accounts, defaultType, undefined, defaultToAccountId);
   const [type, setType] = useState<TxType>(defaultType);
   const [amount, setAmount] = useState("");
-  const [accountId, setAccountId] = useState<string>(
-    accounts[0] ? String(accounts[0].id) : ""
-  );
-  const [toAccountId, setToAccountId] = useState<string>(
-    accounts[1] ? String(accounts[1].id) : ""
-  );
+  const [accountId, setAccountId] = useState<string>(initialPair.from);
+  const [toAccountId, setToAccountId] = useState<string>(initialPair.to);
   const [categoryId, setCategoryId] = useState<string>("");
   const [localCategories, setLocalCategories] = useState<Category[]>(categories);
   const [showNewCat, setShowNewCat] = useState(false);
@@ -56,6 +106,63 @@ export default function TransactionModal({
 
   const selectedAccount = accounts.find((a) => String(a.id) === accountId);
   const nonCreditAccounts = accounts.filter((a) => a.type !== "credit");
+  const creditAccounts = accounts.filter((a) => a.type === "credit");
+  const isTwoAccount = type === "transfer" || type === "card_payment";
+
+  const fromOptions = (() => {
+    if (type === "card_payment") {
+      const base = nonCreditAccounts.length > 0 ? nonCreditAccounts : accounts;
+      const excluded = base.filter((a) => String(a.id) !== toAccountId);
+      if (excluded.length > 0) return excluded;
+      const fallback = accounts.filter((a) => String(a.id) !== toAccountId);
+      return fallback.length > 0 ? fallback : accounts;
+    }
+    if (type === "transfer") {
+      const excluded = accounts.filter((a) => String(a.id) !== toAccountId);
+      return excluded.length > 0 ? excluded : accounts;
+    }
+    return accounts;
+  })();
+
+  const toOptions = (() => {
+    if (type === "card_payment") {
+      const base = creditAccounts.length > 0 ? creditAccounts : accounts;
+      const excluded = base.filter((a) => String(a.id) !== accountId);
+      return excluded.length > 0 ? excluded : accounts.filter((a) => String(a.id) !== accountId);
+    }
+    return accounts.filter((a) => String(a.id) !== accountId);
+  })();
+
+  function handleFromAccountChange(nextFrom: string) {
+    setAccountId(nextFrom);
+    if (isTwoAccount && nextFrom === toAccountId) {
+      const pool = type === "card_payment" && creditAccounts.length > 0 ? creditAccounts : accounts;
+      const nextTo =
+        pool.find((a) => String(a.id) !== nextFrom) ||
+        accounts.find((a) => String(a.id) !== nextFrom);
+      setToAccountId(nextTo ? String(nextTo.id) : "");
+    }
+  }
+
+  function handleToAccountChange(nextTo: string) {
+    setToAccountId(nextTo);
+    if (isTwoAccount && nextTo === accountId) {
+      const pool =
+        type === "card_payment" && nonCreditAccounts.length > 0 ? nonCreditAccounts : accounts;
+      const nextFrom =
+        pool.find((a) => String(a.id) !== nextTo) ||
+        accounts.find((a) => String(a.id) !== nextTo);
+      setAccountId(nextFrom ? String(nextFrom.id) : "");
+    }
+  }
+
+  function handleSwapAccounts() {
+    if (!accountId || !toAccountId || accountId === toAccountId) return;
+    const prevFrom = accountId;
+    setAccountId(toAccountId);
+    setToAccountId(prevFrom);
+  }
+
   const filteredCategories = localCategories.filter(
     (c) => c.type === (type === "income" ? "income" : "expense")
   );
@@ -105,6 +212,10 @@ export default function TransactionModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (isTwoAccount && (!accountId || !toAccountId || accountId === toAccountId)) {
+      setError("Selecciona cuentas de origen y destino distintas.");
+      return;
+    }
     setLoading(true);
     try {
       const isMsi = type === "expense" && selectedAccount?.type === "credit" && totalMonths > 1;
@@ -201,7 +312,10 @@ export default function TransactionModal({
                   key={val}
                   type="button"
                   onClick={() => {
+                    const nextPair = resolvePairForType(accounts, val, accountId, toAccountId);
                     setType(val);
+                    setAccountId(nextPair.from);
+                    setToAccountId(nextPair.to);
                     setCategoryId("");
                     setIsReimbursable(false);
                   }}
@@ -247,13 +361,7 @@ export default function TransactionModal({
                 <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
                   Fecha
                 </label>
-                <input
-                  type="date"
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                />
+                <DatePickerEs value={date} onChange={setDate} />
               </div>
             </div>
 
@@ -263,39 +371,40 @@ export default function TransactionModal({
                   ? "Cuenta de origen"
                   : "Cuenta o tarjeta"}
               </label>
-              <select
+              <AccountSelect
+                accounts={fromOptions}
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-              >
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} {acc.last4 ? `(••${acc.last4})` : ""} — {acc.currency}
-                  </option>
-                ))}
-              </select>
+                onChange={handleFromAccountChange}
+                placeholder="Seleccionar cuenta..."
+              />
             </div>
 
             {(type === "transfer" || type === "card_payment") && (
               <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  {type === "card_payment" ? "Tarjeta a pagar" : "Cuenta de destino"}
-                </label>
-                <select
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs text-slate-500 dark:text-slate-400">
+                    {type === "card_payment" ? "Tarjeta a pagar" : "Cuenta de destino"}
+                  </label>
+                  {type === "transfer" && accountId && toAccountId && accountId !== toAccountId && (
+                    <button
+                      type="button"
+                      onClick={handleSwapAccounts}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                    >
+                      <ArrowUpDown className="w-3 h-3" /> Intercambiar
+                    </button>
+                  )}
+                </div>
+                <AccountSelect
+                  accounts={toOptions}
                   value={toAccountId}
-                  onChange={(e) => setToAccountId(e.target.value)}
-                  required
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                >
-                  {accounts
-                    .filter((a) => String(a.id) !== accountId)
-                    .map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} {acc.last4 ? `(••${acc.last4})` : ""} ({acc.currency})
-                      </option>
-                    ))}
-                </select>
+                  onChange={handleToAccountChange}
+                  placeholder={
+                    type === "card_payment"
+                      ? "Seleccionar tarjeta a pagar..."
+                      : "Seleccionar cuenta destino..."
+                  }
+                />
               </div>
             )}
 
@@ -542,18 +651,13 @@ export default function TransactionModal({
                         <label className="block text-[11px] text-slate-700 dark:text-slate-300 mb-1">
                           ¿A qué cuenta te transfirieron?
                         </label>
-                        <select
+                        <AccountSelect
+                          accounts={nonCreditAccounts}
                           value={reimburseToAccountId}
-                          onChange={(e) => setReimburseToAccountId(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
-                        >
-                          <option value="">Solo marcar pagado (sin mover saldo)</option>
-                          {nonCreditAccounts.map((acc) => (
-                            <option key={acc.id} value={acc.id}>
-                              {acc.name} ({acc.currency})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setReimburseToAccountId}
+                          emptyOptionLabel="Solo marcar pagado (sin mover saldo)"
+                          compact
+                        />
                       </div>
                     )}
                   </div>

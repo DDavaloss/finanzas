@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
-const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "savings", "investment"]);
+const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "investment"]);
 const VALID_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 export async function PATCH(
@@ -261,7 +261,9 @@ export async function PATCH(
         "INSERT INTO security_logs (user_id, action, details) VALUES (?, 'CLABE_CHANGE', ?)"
       ).run(
         user.id,
-        `Cuenta #${accountId} (${name}): CLABE terminación ••${existingClabe.slice(-4)} → ••${nextClabe.slice(-4)}`
+        `Cuenta #${accountId} (${name}): CLABE terminación ••${existingClabe.slice(-4)} → ${
+          nextClabe ? `••${nextClabe.slice(-4)}` : "(sin CLABE)"
+        }`
       );
     }
   })();

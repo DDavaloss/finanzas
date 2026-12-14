@@ -5,7 +5,7 @@ import { parseMoneyToCents } from "@/lib/format";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
-const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "savings", "investment"]);
+const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "investment"]);
 const VALID_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 export async function GET(req: Request) {

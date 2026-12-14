@@ -13,7 +13,16 @@ export const MONTH_NAMES_ES = [
   "Diciembre",
 ];
 
-export function formatMoney(cents: number, currency = "MXN"): string {
+export function formatMoney(cents: number, currency = "MXN", hidden = false): string {
+  if (hidden) {
+    const absCents = Math.abs(Math.round(cents));
+    const centsStr = String(absCents % 100).padStart(2, "0");
+    const sign = cents < 0 ? "-" : "";
+    if (currency === "MXN") {
+      return `${sign}$••••.${centsStr}`;
+    }
+    return `${sign}••••.${centsStr} ${currency}`;
+  }
   const amount = cents / 100;
   try {
     return new Intl.NumberFormat("es-MX", {
@@ -28,6 +37,28 @@ export function formatMoney(cents: number, currency = "MXN"): string {
       maximumFractionDigits: 2,
     }).format(amount)} ${currency}`;
   }
+}
+
+export function formatClabe(clabe: string, hidden = false): string {
+  const digits = clabe.replace(/\D/g, "");
+  if (hidden) {
+    if (digits.length >= 4) {
+      const last4 = digits.slice(-4);
+      return `•••• •••• •••• ••${last4.slice(0, 2)} ${last4.slice(2)}`;
+    }
+    return "••••";
+  }
+  return digits.replace(/(\d{4})(\d{4})(\d{4})(\d{4})(\d{2})/, "$1 $2 $3 $4 $5");
+}
+
+export function maskSensitiveText(value: string, hidden = false): string {
+  return hidden ? "••••••" : value;
+}
+
+export function formatDateEs(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
 export function calculateYieldCents(
