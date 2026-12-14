@@ -14,12 +14,16 @@ Es una bóveda financiera personal 100% privada (un solo usuario dueño) donde t
   - Soporta **Débito**, **Crédito**, **Ahorro / SOFIPO**, **Efectivo / Divisas**, **Inversión** y **Cripto**.
   - **Orden personalizable**: reordena tus cuentas con flechas `↑ / ↓` (móvil) o arrastrando (PC).
   - **Colores automáticos por banco**: detecta instituciones (*Banamex, Banorte, Santander, BBVA, HSBC, Openbank, Bitso, Mercado Pago, Nu, PayPal, Revolut*) o asigna verde automático para efectivo, además de incluir selector libre de color.
-  - **Imágenes de tarjetas (`8.6 × 5.3 cm`)**: sube la foto de tu tarjeta; se recorta/redimensiona automáticamente a `430×265 px` para identificarla visualmente en *Cuentas*, *Calendario* y *Movimientos*.
-  - **CLABE Interbancaria y datos bancarios**: CLABE obligatoria de 18 dígitos en cuentas bancarias con botones de **Copiar** y **Compartir por WhatsApp**, más campos opcionales (*número de cuenta, número de cliente, usuario, sucursal*).
+  - **Imágenes de tarjetas (`8.6 × 5.3 cm`)**: sube la foto de tu tarjeta; se recorta/redimensiona automáticamente a `430×265 px` para identificarla visualmente en *Cuentas*, *Calendario*, *Movimientos* y en los menús desplegables al registrar pagos o traspasos.
+  - **CLABE Interbancaria y datos bancarios**: CLABE de 18 dígitos (opcional en *Ahorro / SOFIPO* con opción de vincular la CLABE de otra cuenta) con botones de **Copiar** y **Compartir por WhatsApp** individual o **Compartir CLABEs** en grupo eligiendo qué bancos enviar junto con tu nombre; además de campos opcionales (*número de cuenta, número de cliente, usuario, sucursal*).
 - **Tarjetas de Crédito y Días Hábiles Bancarios (México / CNBV)**:
   - Calcula el **día de pago sugerido** (+20 días naturales desde el corte), recorriendo tanto el corte como el pago al **siguiente día hábil bancario** si cae en fin de semana o día inhábil oficial en México (incluyendo Jueves/Viernes Santo, 2 nov, 12 dic, puentes oficiales, etc.).
+  - **Alerta de pago próximo (2 días antes)**: muestra un aviso destacado en *Resumen* cuando una tarjeta con deuda está a 2 días o menos de su fecha límite, con botón directo para registrar el pago.
   - **Calendario de Tarjetas**: muestra días restantes para corte, pago límite, anualidad (mensual o mes específico) y un **tip inteligente de compra grande (~50 días sin intereses)** según la cercanía a tu fecha de corte.
   - **Meses Sin Intereses (MSI)**: registra compras eligiendo en qué mes vas (ej. `Mes 7 de 12`) sin duplicar la deuda si ya estaba en el saldo de tu tarjeta, con seguimiento de mensualidad, saldo restante y botones `+1 mes` / `Liquidar`.
+- **Movimientos y Calendario en Español**:
+  - Selector de fecha en formato **`DIA/MES/AÑO` (`DD/MM/YYYY`)** con semana empezando en **lunes**.
+  - En **Pago TDC** y **Traspaso**, las cuentas de origen y destino son mutuamente excluyentes (sin duplicados) e incluyen botón rápido de **Intercambiar**.
 - **SOFIPOs y Estrategia de Saldos Mínimos**:
   - Calcula el rendimiento **diario, mensual y anual** según la tasa anual (GAT) configurada, con botón **`+ Abonar día`**.
   - **Alertas de saldo mínimo**: avisa si una cuenta de débito bajó del saldo mínimo requerido para evitar comisiones por manejo de cuenta, y calcula el **excedente sin rendimiento** listo para mover a SOFIPOs.
@@ -27,8 +31,9 @@ Es una bóveda financiera personal 100% privada (un solo usuario dueño) donde t
   - Marca cargos que pagas con tu tarjeta pero te transfieren después (*Totalplay, CFE, tarjeta adicional, etc.*): suman a la deuda de tu tarjeta sin inflar tus gastos ni ingresos personales, y aparecen en el bloque **Por cobrar** para abonarlos a tu cuenta en cuanto te transfieran.
 - **Divisas y Cripto**:
   - Convierte automáticamente saldos en `USD`, `EUR`, `USDT`, `BTC`, etc. a **MXN** en el Resumen (con tipo de cambio manual o consulta automática).
-- **Apariencia Día / Noche**:
+- **Apariencia Día / Noche y Modo Privacidad**:
   - Modo **Auto** (sigue el tema de tu iPhone/PC), **Día** o **Noche**.
+  - **Modo privacidad (ojito)**: oculta los montos dejando visibles únicamente los centavos (ej. `$••••.36`) y muestra solo los últimos 4 dígitos de cada CLABE en pantalla sin afectar los botones de copiar o compartir.
 - **Seguridad**:
   - **Cuenta única privada**: el registro se bloquea permanentemente tras crear el primer usuario.
   - Contraseñas con `scrypt` + `timingSafeEqual`, sesiones `HttpOnly` con hash SHA-256 en SQLite, bloqueo por fuerza bruta por IP.
