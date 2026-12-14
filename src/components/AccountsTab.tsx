@@ -561,12 +561,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   }
 
   function formatAccountShareTitle(acc: Account): string {
-    const inst = acc.institution.trim();
-    const accName = acc.name.trim();
-    if (inst && accName && inst.toLowerCase() !== accName.toLowerCase()) {
-      return `${inst} (${accName})`;
-    }
-    return inst || accName;
+    return acc.institution.trim() || acc.name.trim();
   }
 
   const selectedShareAccounts = accountsWithAnyClabe.filter((a) =>
@@ -575,14 +570,14 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
 
   function buildShareText(masked: boolean): string {
     if (selectedShareAccounts.length === 0) return "";
-    const holder = shareName.trim() || "Daniel Davalos G.";
+    const holder = (shareName.trim() || "Daniel Davalos G.").replace(/^\*+|\*+$/g, "");
     const entries = selectedShareAccounts.map(
       (acc) =>
-        `${formatAccountShareTitle(acc)}\n${
+        `*${formatAccountShareTitle(acc)}*\n- \`\`\`CLABE:\`\`\` ${
           masked ? formatClabe(acc.clabe, true) : acc.clabe
         }`
     );
-    return `${holder}\n\n${entries.join("\n\n")}`;
+    return `*${holder}*\n\n${entries.join("\n")}`;
   }
 
   const realShareText = buildShareText(false);
@@ -655,7 +650,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
             const hasOptionalDetails = Boolean(
               acc.account_number || acc.client_number || acc.bank_username || acc.branch_office
             );
-            const whatsappText = `Daniel Davalos G.\n${acc.institution || acc.name}\n${acc.clabe}`;
+            const whatsappText = `*Daniel Davalos G.*\n\n*${formatAccountShareTitle(acc)}*\n- \`\`\`CLABE:\`\`\` ${acc.clabe}`;
             const whatsappHref = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
 
             return (
