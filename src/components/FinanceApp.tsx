@@ -248,7 +248,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-clip flex flex-col md:flex-row bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-950/80 border-r border-slate-200 dark:border-slate-800/80 p-5 justify-between">
         <div className="space-y-6">
@@ -303,27 +303,27 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 pb-24 md:pb-10">
+      <main className="flex-1 min-w-0 w-full md:pl-64 pb-24 md:pb-10">
         {/* Top Mobile Header */}
-        <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#090d16]/85 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/70 px-4 sm:px-8 py-3.5 pt-safe flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="md:hidden w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold text-sm">
+        <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#090d16]/85 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/70 px-3.5 sm:px-8 py-3.5 pt-safe flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="md:hidden w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold text-sm shrink-0">
               $
             </span>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight truncate">
                 {navItems.find((i) => i.key === tab)?.label}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {(tab === "dashboard" || tab === "transactions") && (
               <input
                 type="month"
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
+                className="w-[126px] sm:w-auto min-w-0 px-2 sm:px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
               />
             )}
             <PrivacyToggle variant="compact" />
@@ -340,7 +340,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
           </div>
         </header>
 
-        <div className="p-4 sm:p-8 max-w-5xl mx-auto">
+        <div className="p-3.5 sm:p-6 lg:p-8 max-w-5xl mx-auto w-full min-w-0">
           {loading && !dashboard ? (
             <div className="flex items-center justify-center py-20 text-slate-500 dark:text-slate-400 gap-2">
               <Loader2 className="w-5 h-5 animate-spin" /> Cargando...
@@ -1079,9 +1079,9 @@ export default function FinanceApp({ user }: FinanceAppProps) {
               )}
 
               {tab === "transactions" && (
-                <div className="space-y-4">
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <div className="relative flex-1">
+                <div className="space-y-4 min-w-0">
+                  <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3">
+                    <div className="relative flex-1 min-w-0">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
@@ -1091,36 +1091,38 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
-                    <select
-                      value={filterType}
-                      onChange={(e) => setFilterType(e.target.value)}
-                      className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white"
-                    >
-                      <option value="">Todos los tipos</option>
-                      <option value="expense">Gastos</option>
-                      <option value="income">Ingresos</option>
-                      <option value="card_payment">Pagos TDC</option>
-                      <option value="transfer">Traspasos</option>
-                    </select>
-                    <select
-                      value={filterReimbursable}
-                      onChange={(e) => setFilterReimbursable(e.target.value)}
-                      className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white"
-                    >
-                      <option value="">Propios y por fuera</option>
-                      <option value="own">Solo gastos/ingresos propios</option>
-                      <option value="third_party">Por fuera / Terceros</option>
-                      <option value="pending">Pendientes por cobrar</option>
-                    </select>
-                    <button
-                      onClick={() => openNewTx("expense")}
-                      className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" /> Nuevo
-                    </button>
+                    <div className="grid grid-cols-2 md:flex gap-2.5 sm:gap-3 shrink-0">
+                      <select
+                        value={filterType}
+                        onChange={(e) => setFilterType(e.target.value)}
+                        className="w-full md:w-auto min-w-0 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                      >
+                        <option value="">Todos los tipos</option>
+                        <option value="expense">Gastos</option>
+                        <option value="income">Ingresos</option>
+                        <option value="card_payment">Pagos TDC</option>
+                        <option value="transfer">Traspasos</option>
+                      </select>
+                      <select
+                        value={filterReimbursable}
+                        onChange={(e) => setFilterReimbursable(e.target.value)}
+                        className="w-full md:w-auto min-w-0 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                      >
+                        <option value="">Propios y por fuera</option>
+                        <option value="own">Solo propios</option>
+                        <option value="third_party">Por fuera / Terceros</option>
+                        <option value="pending">Pendientes por cobrar</option>
+                      </select>
+                      <button
+                        onClick={() => openNewTx("expense")}
+                        className="hidden md:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-4 h-4" /> Nuevo
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="rounded-3xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none divide-y divide-slate-200 dark:divide-slate-800/70">
+                  <div className="rounded-3xl overflow-hidden bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none divide-y divide-slate-200 dark:divide-slate-800/70">
                     {transactions.length === 0 ? (
                       <p className="p-8 text-center text-sm text-slate-500">
                         No hay movimientos que coincidan con el filtro.
@@ -1135,21 +1137,21 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         return (
                           <div
                             key={tx.id}
-                            className="p-4 space-y-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/30 transition"
+                            className="p-3.5 sm:p-4 space-y-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/30 transition min-w-0"
                           >
-                            <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center justify-between gap-2 sm:gap-3 min-w-0">
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                 {tx.account_card_image && (
                                   /* eslint-disable-next-line @next/next/no-img-element */
                                   <img
                                     src={tx.account_card_image}
                                     alt={tx.account_name}
-                                    className="w-10 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    className="w-9 sm:w-10 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
                                   />
                                 )}
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <p className="font-medium text-slate-900 dark:text-white text-sm truncate">
+                                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
+                                    <p className="font-medium text-slate-900 dark:text-white text-sm truncate max-w-full">
                                       {tx.description}
                                     </p>
                                     {tx.installments_total > 1 && (
@@ -1193,7 +1195,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-3">
+                              <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
                                 <div className="text-right">
                                   <span
                                     className={`text-sm font-semibold font-mono whitespace-nowrap block ${
