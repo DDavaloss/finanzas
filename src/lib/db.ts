@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 7;
+const CURRENT_SCHEMA_VERSION = 8;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -136,6 +136,9 @@ function initSchema(db: Database.Database) {
       bank_name TEXT NOT NULL DEFAULT '',
       ref_type TEXT NOT NULL DEFAULT 'clabe' CHECK (ref_type IN ('clabe', 'card')),
       last3 TEXT NOT NULL DEFAULT '',
+      clabe_ref TEXT NOT NULL DEFAULT '',
+      card_ref TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#0ea5e9',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -329,8 +332,31 @@ function runMigrations(db: Database.Database) {
       bank_name TEXT NOT NULL DEFAULT '',
       ref_type TEXT NOT NULL DEFAULT 'clabe' CHECK (ref_type IN ('clabe', 'card')),
       last3 TEXT NOT NULL DEFAULT '',
+      clabe_ref TEXT NOT NULL DEFAULT '',
+      card_ref TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#0ea5e9',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+  `);
+
+  const extCols = db.prepare("PRAGMA table_info(external_accounts)").all() as Array<{ name: string }>;
+  const hasExtCol = (name: string) => extCols.some((c) => c.name === name);
+  if (!hasExtCol("clabe_ref")) {
+    db.exec("ALTER TABLE external_accounts ADD COLUMN clabe_ref TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasExtCol("card_ref")) {
+    db.exec("ALTER TABLE external_accounts ADD COLUMN card_ref TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasExtCol("color")) {
+    db.exec("ALTER TABLE external_accounts ADD COLUMN color TEXT NOT NULL DEFAULT '#0ea5e9'");
+  }
+  db.exec(`
+    UPDATE external_accounts
+    SET clabe_ref = last3
+    WHERE clabe_ref = '' AND card_ref = '' AND ref_type = 'clabe' AND last3 != '';
+    UPDATE external_accounts
+    SET card_ref = last3
+    WHERE clabe_ref = '' AND card_ref = '' AND ref_type = 'card' AND last3 != '';
   `);
 
   db.exec(`

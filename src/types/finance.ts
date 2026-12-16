@@ -39,6 +39,9 @@ export interface ExternalAccount {
   bank_name: string;
   ref_type: "clabe" | "card";
   last3: string;
+  clabe_ref: string;
+  card_ref: string;
+  color: string;
 }
 
 export interface Category {
@@ -82,6 +85,9 @@ export interface Transaction {
   external_bank_name?: string | null;
   external_ref_type?: "clabe" | "card" | null;
   external_last3?: string | null;
+  external_clabe_ref?: string | null;
+  external_card_ref?: string | null;
+  external_color?: string | null;
   category_name: string | null;
   category_color: string | null;
 }

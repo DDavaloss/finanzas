@@ -59,6 +59,8 @@ export async function GET(req: Request) {
               ta.name as to_account_name, ta.type as to_account_type,
               ea.person_name as external_person_name, ea.bank_name as external_bank_name,
               ea.ref_type as external_ref_type, ea.last3 as external_last3,
+              ea.clabe_ref as external_clabe_ref, ea.card_ref as external_card_ref,
+              ea.color as external_color,
               c.name as category_name, c.color as category_color
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
@@ -288,6 +290,8 @@ export async function POST(req: Request) {
                 ta.name as to_account_name, ta.type as to_account_type,
                 ea.person_name as external_person_name, ea.bank_name as external_bank_name,
                 ea.ref_type as external_ref_type, ea.last3 as external_last3,
+                ea.clabe_ref as external_clabe_ref, ea.card_ref as external_card_ref,
+                ea.color as external_color,
                 c.name as category_name, c.color as category_color
          FROM transactions t
          JOIN accounts a ON a.id = t.account_id

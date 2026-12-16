@@ -37,6 +37,7 @@ import {
   getNextCardCycleInfo,
   getStatementReminderInfo,
 } from "@/lib/mx-calendar";
+import { formatExternalRefLabel } from "@/lib/bank-colors";
 import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import TransactionModal from "./TransactionModal";
 import AccountsTab from "./AccountsTab";
@@ -1256,15 +1257,18 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       {tx.to_account_name
                                         ? ` → ${tx.to_account_name}`
                                         : tx.external_person_name
-                                        ? ` → ${tx.external_person_name}${
-                                            tx.external_bank_name
-                                              ? ` (${tx.external_bank_name}${
-                                                  tx.external_last3 ? ` •••${tx.external_last3}` : ""
-                                                })`
-                                              : tx.external_last3
-                                              ? ` (•••${tx.external_last3})`
-                                              : ""
-                                          }`
+                                        ? ` → ${tx.external_person_name}${(() => {
+                                            const extRef = formatExternalRefLabel({
+                                              clabeRef: tx.external_clabe_ref,
+                                              cardRef: tx.external_card_ref,
+                                              refType: tx.external_ref_type,
+                                              last3: tx.external_last3,
+                                            });
+                                            const inner = [tx.external_bank_name, extRef]
+                                              .filter(Boolean)
+                                              .join(" • ");
+                                            return inner ? ` (${inner})` : "";
+                                          })()}`
                                         : ""}
                                       {tx.category_name ? ` • ${tx.category_name}` : ""}
                                     </p>
@@ -1428,15 +1432,18 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                     {tx.to_account_name
                                       ? ` → ${tx.to_account_name}`
                                       : tx.external_person_name
-                                      ? ` → ${tx.external_person_name}${
-                                          tx.external_bank_name
-                                            ? ` (${tx.external_bank_name}${
-                                                tx.external_last3 ? ` •••${tx.external_last3}` : ""
-                                              })`
-                                            : tx.external_last3
-                                            ? ` (•••${tx.external_last3})`
-                                            : ""
-                                        }`
+                                      ? ` → ${tx.external_person_name}${(() => {
+                                          const extRef = formatExternalRefLabel({
+                                            clabeRef: tx.external_clabe_ref,
+                                            cardRef: tx.external_card_ref,
+                                            refType: tx.external_ref_type,
+                                            last3: tx.external_last3,
+                                          });
+                                          const inner = [tx.external_bank_name, extRef]
+                                            .filter(Boolean)
+                                            .join(" • ");
+                                          return inner ? ` (${inner})` : "";
+                                        })()}`
                                       : ""}
                                     {tx.category_name ? ` • ${tx.category_name}` : ""}
                                     {tx.merchant ? ` • ${tx.merchant}` : ""}

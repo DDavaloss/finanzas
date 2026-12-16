@@ -4,6 +4,7 @@ import { useState } from "react";
 import { X, Loader2, Plus, ArrowUpDown } from "lucide-react";
 import { Account, Category, ExternalAccount, TxType } from "@/types/finance";
 import { formatMoney, getTodayIso } from "@/lib/format";
+import { formatExternalRefLabel, getExternalBankColor } from "@/lib/bank-colors";
 import DatePickerEs from "./DatePickerEs";
 import AccountSelect from "./AccountSelect";
 
@@ -106,8 +107,8 @@ export default function TransactionModal({
   const [showNewExt, setShowNewExt] = useState(externalAccounts.length === 0);
   const [extPersonName, setExtPersonName] = useState("");
   const [extBankName, setExtBankName] = useState("");
-  const [extRefType, setExtRefType] = useState<"clabe" | "card">("clabe");
-  const [extLast3, setExtLast3] = useState("");
+  const [extClabeRef, setExtClabeRef] = useState("");
+  const [extCardRef, setExtCardRef] = useState("");
   const [creatingExt, setCreatingExt] = useState(false);
   const [categoryId, setCategoryId] = useState<string>("");
   const [localCategories, setLocalCategories] = useState<Category[]>(categories);
@@ -252,8 +253,8 @@ export default function TransactionModal({
         body: JSON.stringify({
           personName: extPersonName,
           bankName: extBankName,
-          refType: extRefType,
-          last3: extLast3,
+          clabeRef: extClabeRef,
+          cardRef: extCardRef,
         }),
       });
       const data = await res.json();
@@ -264,7 +265,8 @@ export default function TransactionModal({
         setExternalAccountId(String(data.externalAccount.id));
         setExtPersonName("");
         setExtBankName("");
-        setExtLast3("");
+        setExtClabeRef("");
+        setExtCardRef("");
         setShowNewExt(false);
         onExternalAccountCreated?.(data.externalAccount);
       }
@@ -529,19 +531,66 @@ export default function TransactionModal({
                 </div>
 
                 {localExternalAccounts.length > 0 && (
-                  <select
-                    value={externalAccountId}
-                    onChange={(e) => setExternalAccountId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white"
-                  >
-                    <option value="">Selecciona destinatario...</option>
-                    {localExternalAccounts.map((ext) => (
-                      <option key={ext.id} value={ext.id}>
-                        {ext.person_name} — {ext.bank_name} (
-                        {ext.ref_type === "card" ? "Tarjeta" : "CLABE"} •••{ext.last3})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="space-y-2">
+                    <select
+                      value={externalAccountId}
+                      onChange={(e) => setExternalAccountId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white"
+                    >
+                      <option value="">Selecciona destinatario...</option>
+                      {localExternalAccounts.map((ext) => {
+                        const refLabel = formatExternalRefLabel({
+                          clabeRef: ext.clabe_ref,
+                          cardRef: ext.card_ref,
+                          refType: ext.ref_type,
+                          last3: ext.last3,
+                        });
+                        return (
+                          <option key={ext.id} value={ext.id}>
+                            {ext.person_name} — {ext.bank_name}
+                            {refLabel ? ` (${refLabel})` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {(() => {
+                      const chosenExt = localExternalAccounts.find(
+                        (e) => String(e.id) === externalAccountId
+                      );
+                      if (!chosenExt) return null;
+                      const extColor = getExternalBankColor(chosenExt.bank_name, chosenExt.color);
+                      const primaryRef = formatExternalRefLabel({
+                        clabeRef: chosenExt.clabe_ref,
+                        cardRef: chosenExt.card_ref,
+                        refType: chosenExt.ref_type,
+                        last3: chosenExt.last3,
+                      });
+                      return (
+                        <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                          <span
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
+                            style={{ backgroundColor: extColor }}
+                          >
+                            {chosenExt.person_name.trim().charAt(0).toUpperCase() || "?"}
+                          </span>
+                          <div className="min-w-0 text-xs">
+                            <p className="font-semibold text-slate-900 dark:text-white truncate">
+                              {chosenExt.person_name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              <span className="font-semibold" style={{ color: extColor }}>
+                                {chosenExt.bank_name}
+                              </span>
+                              {primaryRef ? ` • ${primaryRef}` : ""}
+                              {chosenExt.clabe_ref && chosenExt.card_ref
+                                ? ` • Tarjeta **${chosenExt.card_ref}`
+                                : ""}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
                 )}
 
                 {showNewExt && (
@@ -555,32 +604,43 @@ export default function TransactionModal({
                         maxLength={80}
                         className="px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                       />
-                      <input
-                        type="text"
-                        value={extBankName}
-                        onChange={(e) => setExtBankName(e.target.value)}
-                        placeholder="Banco (ej. Banamex, BBVA)"
-                        maxLength={60}
-                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                      />
+                      <div className="relative flex items-center">
+                        <span
+                          className="w-3 h-3 rounded-full absolute left-2.5 border border-black/10 dark:border-white/20"
+                          style={{ backgroundColor: getExternalBankColor(extBankName) }}
+                        />
+                        <input
+                          type="text"
+                          value={extBankName}
+                          onChange={(e) => setExtBankName(e.target.value)}
+                          placeholder="Banco (ej. Banamex, BBVA, Nu)"
+                          maxLength={60}
+                          className="w-full pl-7 pr-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
                     </div>
                     <div className="grid grid-cols-12 gap-2">
-                      <select
-                        value={extRefType}
-                        onChange={(e) => setExtRefType(e.target.value as "clabe" | "card")}
-                        className="col-span-5 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                      >
-                        <option value="clabe">CLABE</option>
-                        <option value="card">Tarjeta</option>
-                      </select>
                       <input
                         type="text"
-                        inputMode="numeric"
-                        maxLength={3}
-                        value={extLast3}
-                        onChange={(e) => setExtLast3(e.target.value.replace(/\D/g, "").slice(0, 3))}
-                        placeholder="Últimos 3 dígitos"
-                        className="col-span-4 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                        inputMode="text"
+                        maxLength={22}
+                        value={extClabeRef}
+                        onChange={(e) =>
+                          setExtClabeRef(e.target.value.replace(/[^0-9/]/g, "").slice(0, 22))
+                        }
+                        placeholder="CLABE (ej. 299 o 7013/086)"
+                        className="col-span-5 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        inputMode="text"
+                        maxLength={22}
+                        value={extCardRef}
+                        onChange={(e) =>
+                          setExtCardRef(e.target.value.replace(/[^0-9/]/g, "").slice(0, 22))
+                        }
+                        placeholder="Tarjeta (opcional)"
+                        className="col-span-4 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                       />
                       <button
                         type="button"
@@ -591,6 +651,9 @@ export default function TransactionModal({
                         {creatingExt ? "..." : "Guardar"}
                       </button>
                     </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Pon CLABE, Tarjeta o ambas (si pones ambas, se prioriza la CLABE).
+                    </p>
                   </div>
                 )}
               </div>
