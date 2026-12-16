@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 6;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -101,6 +101,8 @@ function initSchema(db: Database.Database) {
       credit_limit_cents INTEGER NOT NULL DEFAULT 0,
       cutoff_day INTEGER,
       payment_day INTEGER,
+      statement_ready_days INTEGER,
+      statement_checked_cycle TEXT NOT NULL DEFAULT '',
       annual_rate REAL NOT NULL DEFAULT 0,
       exchange_rate REAL NOT NULL DEFAULT 1,
       annual_fee_cents INTEGER NOT NULL DEFAULT 0,
@@ -168,6 +170,30 @@ function initSchema(db: Database.Database) {
       details TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS automation_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'general' CHECK (source IN ('apple_pay', 'sms', 'email', 'general')),
+      token_hash TEXT NOT NULL UNIQUE,
+      token_prefix TEXT NOT NULL,
+      default_affect_balance INTEGER NOT NULL DEFAULT 1,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_automation_tokens_hash ON automation_tokens(token_hash);
+
+    CREATE TABLE IF NOT EXISTS automation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      raw_excerpt TEXT NOT NULL DEFAULT '',
+      transaction_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   runMigrations(db);
@@ -217,6 +243,12 @@ function runMigrations(db: Database.Database) {
   if (!hasAccCol("card_image")) {
     db.exec("ALTER TABLE accounts ADD COLUMN card_image TEXT NOT NULL DEFAULT ''");
   }
+  if (!hasAccCol("statement_ready_days")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN statement_ready_days INTEGER");
+  }
+  if (!hasAccCol("statement_checked_cycle")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN statement_checked_cycle TEXT NOT NULL DEFAULT ''");
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS security_logs (
@@ -224,6 +256,30 @@ function runMigrations(db: Database.Database) {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       action TEXT NOT NULL,
       details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'general' CHECK (source IN ('apple_pay', 'sms', 'email', 'general')),
+      token_hash TEXT NOT NULL UNIQUE,
+      token_prefix TEXT NOT NULL,
+      default_affect_balance INTEGER NOT NULL DEFAULT 1,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_automation_tokens_hash ON automation_tokens(token_hash);
+
+    CREATE TABLE IF NOT EXISTS automation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      raw_excerpt TEXT NOT NULL DEFAULT '',
+      transaction_id INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
@@ -249,6 +305,35 @@ function runMigrations(db: Database.Database) {
   if (!hasTxCol("reimbursed_to_account_id")) {
     db.exec("ALTER TABLE transactions ADD COLUMN reimbursed_to_account_id INTEGER");
   }
+  if (!hasTxCol("source")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS automation_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'general' CHECK (source IN ('apple_pay', 'sms', 'email', 'general')),
+      token_hash TEXT NOT NULL UNIQUE,
+      token_prefix TEXT NOT NULL,
+      default_affect_balance INTEGER NOT NULL DEFAULT 1,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_automation_tokens_hash ON automation_tokens(token_hash);
+
+    CREATE TABLE IF NOT EXISTS automation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      raw_excerpt TEXT NOT NULL DEFAULT '',
+      transaction_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 }
 
 export function getDb(): Database.Database {

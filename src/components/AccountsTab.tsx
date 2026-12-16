@@ -41,7 +41,9 @@ import { usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
   getNextCardCycleInfo,
+  getStatementReminderInfo,
   suggestPaymentFromCutoff,
+  suggestStatementDelayDays,
 } from "@/lib/mx-calendar";
 
 interface AccountsTabProps {
@@ -182,6 +184,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   const [cutoffDay, setCutoffDay] = useState("");
   const [paymentDay, setPaymentDay] = useState("");
   const [paymentDayManual, setPaymentDayManual] = useState(false);
+  const [statementReadyDays, setStatementReadyDays] = useState("");
   const [annualFee, setAnnualFee] = useState("");
   const [annualFeeMonth, setAnnualFeeMonth] = useState("");
   const [clabe, setClabe] = useState("");
@@ -228,6 +231,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
     type === "credit" && cutoffNum >= 1 && cutoffNum <= 31
       ? suggestPaymentFromCutoff(cutoffNum)
       : null;
+  const statementBankSuggestion = suggestStatementDelayDays(institution, name);
 
   function openCreateModal() {
     setEditingId(null);
@@ -246,6 +250,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
     setCutoffDay("");
     setPaymentDay("");
     setPaymentDayManual(false);
+    setStatementReadyDays("");
     setAnnualFee("");
     setAnnualFeeMonth("");
     setClabe("");
@@ -289,6 +294,11 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
     setCutoffDay(acc.cutoff_day ? String(acc.cutoff_day) : "");
     setPaymentDay(acc.payment_day ? String(acc.payment_day) : "");
     setPaymentDayManual(Boolean(acc.payment_day));
+    setStatementReadyDays(
+      acc.statement_ready_days !== null && acc.statement_ready_days !== undefined
+        ? String(acc.statement_ready_days)
+        : ""
+    );
     setAnnualFee(acc.annual_fee_cents > 0 ? (acc.annual_fee_cents / 100).toFixed(2) : "");
     setAnnualFeeMonth(
       acc.annual_fee_month !== null && acc.annual_fee_month !== undefined
@@ -399,6 +409,10 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
         creditLimit: type === "credit" ? Number(creditLimit) || 0 : 0,
         cutoffDay: type === "credit" && cutoffDay ? Number(cutoffDay) : null,
         paymentDay: type === "credit" && paymentDay ? Number(paymentDay) : null,
+        statementReadyDays:
+          type === "credit" && statementReadyDays.trim() !== ""
+            ? Number(statementReadyDays)
+            : null,
         annualFee: type === "credit" && annualFee ? Number(annualFee) || 0 : 0,
         annualFeeMonth:
           type === "credit" && annualFeeMonth !== "" ? Number(annualFeeMonth) : null,
@@ -646,6 +660,14 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
             const mxnEquivCents = Math.round(acc.balance_cents * (acc.exchange_rate || 1));
             const cycleInfo = isCredit
               ? getNextCardCycleInfo(acc.cutoff_day, acc.payment_day)
+              : null;
+            const statementInfo = isCredit
+              ? getStatementReminderInfo(
+                  acc.cutoff_day,
+                  acc.institution,
+                  acc.name,
+                  acc.statement_ready_days
+                )
               : null;
             const hasOptionalDetails = Boolean(
               acc.account_number || acc.client_number || acc.bank_username || acc.branch_office
@@ -1030,6 +1052,17 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               <strong>{formatShortDateEs(cycleInfo.paymentDate)}</strong> (en{" "}
                               {cycleInfo.daysToPayment}d)
                               {cycleInfo.paymentShifted ? " • recorrido a hábil" : ""}
+                            </p>
+                          )}
+                          {statementInfo && (
+                            <p className="text-indigo-700 dark:text-indigo-300">
+                              Estado de cuenta:{" "}
+                              <strong>{formatShortDateEs(statementInfo.readyDate)}</strong> (
+                              {statementInfo.delayBusinessDays}d hábiles
+                              {statementInfo.adjustedForNonBusinessDays
+                                ? " • ajustado por inhábil"
+                                : ""}
+                              )
                             </p>
                           )}
                         </div>
@@ -1640,6 +1673,37 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                       )}
                     </div>
                   )}
+
+                  <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/25 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs text-indigo-800 dark:text-indigo-200 font-medium">
+                        Avisar estado de cuenta (días hábiles tras corte)
+                      </label>
+                      {statementReadyDays !== "" && (
+                        <button
+                          type="button"
+                          onClick={() => setStatementReadyDays("")}
+                          className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 underline cursor-pointer"
+                        >
+                          Usar auto ({statementBankSuggestion.days}d)
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={15}
+                      value={statementReadyDays}
+                      onChange={(e) => setStatementReadyDays(e.target.value)}
+                      placeholder={`Automático (${statementBankSuggestion.bankLabel}: ${statementBankSuggestion.days} días hábiles)`}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-indigo-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
+                    />
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Para <strong>{statementBankSuggestion.bankLabel}</strong> se sugieren{" "}
+                      <strong>{statementBankSuggestion.days} día(s) hábil(es)</strong>. Si hay fin
+                      de semana o festivo CNBV, el aviso se recorre automático.
+                    </p>
+                  </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>

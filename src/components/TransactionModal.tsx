@@ -19,6 +19,17 @@ interface TransactionModalProps {
 
 type MsiDebtMode = "full" | "remaining" | "already_included";
 
+const AFFECT_BALANCE_KEY = "finanzas_affect_balance";
+
+function readAffectBalancePref(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return localStorage.getItem(AFFECT_BALANCE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 function resolvePairForType(
   accounts: Account[],
   nextType: TxType,
@@ -94,6 +105,11 @@ export default function TransactionModal({
   const [installmentsTotal, setInstallmentsTotal] = useState("1");
   const [installmentsCurrent, setInstallmentsCurrent] = useState("1");
   const [msiDebtMode, setMsiDebtMode] = useState<MsiDebtMode>("full");
+  const [affectBalance, setAffectBalance] = useState<boolean>(() =>
+    defaultType === "transfer" || defaultType === "card_payment"
+      ? true
+      : readAffectBalancePref()
+  );
 
   const [isReimbursable, setIsReimbursable] = useState(false);
   const [reimbursementStatus, setReimbursementStatus] = useState<"pending" | "paid">("pending");
@@ -241,7 +257,8 @@ export default function TransactionModal({
           date,
           installmentsTotal: isMsi ? totalMonths : 1,
           installmentsCurrent: isMsi ? currentMonth : 1,
-          msiDebtMode: isMsi ? msiDebtMode : "full",
+          msiDebtMode: isMsi && affectBalance ? msiDebtMode : "already_included",
+          affectBalance,
           isReimbursable:
             (type === "expense" || type === "income") && isReimbursable,
           reimbursementStatus:
@@ -318,6 +335,11 @@ export default function TransactionModal({
                     setToAccountId(nextPair.to);
                     setCategoryId("");
                     setIsReimbursable(false);
+                    setAffectBalance(
+                      val === "transfer" || val === "card_payment"
+                        ? true
+                        : readAffectBalancePref()
+                    );
                   }}
                   className={`py-2 px-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
                     type === val
@@ -547,21 +569,27 @@ export default function TransactionModal({
                     <label className="block text-xs text-indigo-700 dark:text-indigo-300 font-medium mb-1">
                       ¿Cómo afecta la deuda de tu tarjeta?
                     </label>
-                    <select
-                      value={msiDebtMode}
-                      onChange={(e) => setMsiDebtMode(e.target.value as MsiDebtMode)}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
-                    >
-                      <option value="already_included">
-                        Ya incluido en deuda actual (no volver a sumar)
-                      </option>
-                      <option value="remaining">
-                        Sumar solo los meses pendientes a la deuda
-                      </option>
-                      <option value="full">
-                        Sumar el total de la compra a la deuda
-                      </option>
-                    </select>
+                    {affectBalance ? (
+                      <select
+                        value={msiDebtMode}
+                        onChange={(e) => setMsiDebtMode(e.target.value as MsiDebtMode)}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
+                      >
+                        <option value="already_included">
+                          Ya incluido en deuda actual (no volver a sumar)
+                        </option>
+                        <option value="remaining">
+                          Sumar solo los meses pendientes a la deuda
+                        </option>
+                        <option value="full">
+                          Sumar el total de la compra a la deuda
+                        </option>
+                      </select>
+                    ) : (
+                      <p className="px-3 py-2 rounded-xl bg-white/70 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                        Solo historial: no sumará deuda ni afectará patrimonio.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -593,6 +621,58 @@ export default function TransactionModal({
                 )}
               </div>
             )}
+
+            {/* Affect account balance & net worth option */}
+            <div
+              className={`p-3.5 rounded-2xl border transition ${
+                affectBalance
+                  ? "bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25"
+                  : "bg-sky-50 dark:bg-sky-500/10 border-sky-200 dark:border-sky-500/25"
+              }`}
+            >
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={affectBalance}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAffectBalance(next);
+                    if (type === "expense" || type === "income") {
+                      try {
+                        localStorage.setItem(AFFECT_BALANCE_KEY, next ? "1" : "0");
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }
+                  }}
+                  className="mt-0.5 rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-emerald-500 focus:ring-emerald-500"
+                />
+                <div>
+                  <span
+                    className={`text-xs font-semibold block ${
+                      affectBalance
+                        ? "text-emerald-900 dark:text-emerald-200"
+                        : "text-sky-900 dark:text-sky-200"
+                    }`}
+                  >
+                    Descontar / actualizar saldo de la cuenta y patrimonio
+                  </span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 block mt-0.5">
+                    {!affectBalance
+                      ? "Solo historial y categorías: no cambia el saldo, la deuda ni el Patrimonio Neto (ideal si capturas movimientos de tu estado de cuenta)."
+                      : type === "expense" && selectedAccount?.type === "credit"
+                      ? "Sumará este gasto a la deuda actual de tu tarjeta y restará del Patrimonio Neto."
+                      : type === "expense"
+                      ? "Descontará este gasto del saldo disponible de tu cuenta y del Patrimonio Neto."
+                      : type === "income"
+                      ? "Sumará este ingreso al saldo de tu cuenta y al Patrimonio Neto."
+                      : type === "card_payment"
+                      ? "Restará de la cuenta origen y bajará la deuda de la tarjeta destino."
+                      : "Moverá el saldo de la cuenta origen hacia la cuenta destino."}
+                  </span>
+                </div>
+              </label>
+            </div>
 
             {/* Reimbursable / Por fuera option */}
             {type === "expense" && (

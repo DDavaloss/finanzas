@@ -14,6 +14,8 @@ export interface Account {
   credit_limit_cents: number;
   cutoff_day: number | null;
   payment_day: number | null;
+  statement_ready_days: number | null;
+  statement_checked_cycle: string;
   annual_rate: number;
   exchange_rate: number;
   annual_fee_cents: number;

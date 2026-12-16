@@ -21,6 +21,8 @@ import {
   HandCoins,
   CalendarDays,
   BellRing,
+  SlidersHorizontal,
+  FileText,
 } from "lucide-react";
 import { AuthUser } from "@/lib/auth";
 import { Account, Category, DashboardData, Transaction, TxType } from "@/types/finance";
@@ -30,16 +32,21 @@ import {
   getCurrentMonthPrefix,
   MONTH_NAMES_ES,
 } from "@/lib/format";
-import { formatShortDateEs, getNextCardCycleInfo } from "@/lib/mx-calendar";
+import {
+  formatShortDateEs,
+  getNextCardCycleInfo,
+  getStatementReminderInfo,
+} from "@/lib/mx-calendar";
 import { usePrivacyMode } from "@/lib/privacy";
 import TransactionModal from "./TransactionModal";
 import AccountsTab from "./AccountsTab";
 import SecurityTab from "./SecurityTab";
+import SettingsTab from "./SettingsTab";
 import ThemeToggle from "./ThemeToggle";
 import PrivacyToggle from "./PrivacyToggle";
 import AccountSelect from "./AccountSelect";
 
-type TabKey = "dashboard" | "transactions" | "accounts" | "security";
+type TabKey = "dashboard" | "transactions" | "accounts" | "settings" | "security";
 
 interface FinanceAppProps {
   user: AuthUser;
@@ -60,6 +67,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [showTxModal, setShowTxModal] = useState(false);
   const [defaultTxType, setDefaultTxType] = useState<TxType>("expense");
   const [defaultToAccountId, setDefaultToAccountId] = useState<string | undefined>(undefined);
+  const [importAccountId, setImportAccountId] = useState<string | undefined>(undefined);
+  const [dismissingStatementId, setDismissingStatementId] = useState<number | null>(null);
   const [updatingMsiId, setUpdatingMsiId] = useState<number | null>(null);
   const [collectingTxId, setCollectingTxId] = useState<number | null>(null);
   const [collectDestAccountId, setCollectDestAccountId] = useState<string>("");
@@ -190,10 +199,25 @@ export default function FinanceApp({ user }: FinanceAppProps) {
     setShowTxModal(true);
   }
 
+  async function handleMarkStatementChecked(cardId: number, cycleKey: string) {
+    setDismissingStatementId(cardId);
+    try {
+      await fetch(`/api/accounts/${cardId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ statementCheckedCycle: cycleKey }),
+      });
+      await loadData();
+    } finally {
+      setDismissingStatementId(null);
+    }
+  }
+
   const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: "dashboard", label: "Resumen", icon: <LayoutDashboard className="w-5 h-5" /> },
     { key: "transactions", label: "Movimientos", icon: <ArrowLeftRight className="w-5 h-5" /> },
     { key: "accounts", label: "Cuentas", icon: <CreditCard className="w-5 h-5" /> },
+    { key: "settings", label: "Ajustes", icon: <SlidersHorizontal className="w-5 h-5" /> },
     { key: "security", label: "Seguridad", icon: <Shield className="w-5 h-5" /> },
   ];
 
@@ -220,6 +244,29 @@ export default function FinanceApp({ user }: FinanceAppProps) {
         card.balance_cents > 0 &&
         cycle.daysToPayment !== null &&
         cycle.daysToPayment <= 2
+    );
+  const dueStatementCards = creditCards
+    .map((card) => ({
+      card,
+      info: getStatementReminderInfo(
+        card.cutoff_day,
+        card.institution,
+        card.name,
+        card.statement_ready_days
+      ),
+    }))
+    .filter(
+      (
+        entry
+      ): entry is {
+        card: Account;
+        info: NonNullable<ReturnType<typeof getStatementReminderInfo>>;
+      } =>
+        Boolean(
+          entry.info &&
+            entry.info.isDue &&
+            entry.card.statement_checked_cycle !== entry.info.cycleKey
+        )
     );
   const currentMonthNum = new Date().getMonth() + 1;
   const nextMonthNum = currentMonthNum === 12 ? 1 : currentMonthNum + 1;
@@ -422,11 +469,85 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                     </button>
                   </div>
 
-                  {/* Payment Due (<=2 days), Minimum Balance & SOFIPO Strategy Alerts */}
+                  {/* Payment Due (<=2 days), Statement Ready, Minimum Balance & SOFIPO Strategy Alerts */}
                   {(urgentCreditCards.length > 0 ||
+                    dueStatementCards.length > 0 ||
                     accountsAtRisk.length > 0 ||
                     summary.idleExcessMxnCents > 0) && (
                     <div className="space-y-3">
+                      {dueStatementCards.length > 0 && (
+                        <div className="rounded-3xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/35 p-4 space-y-3">
+                          <div className="flex items-center gap-2 text-indigo-900 dark:text-indigo-200">
+                            <FileText className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            <div>
+                              <p className="text-sm font-bold leading-tight">
+                                Estado de cuenta listo para descargar y subir (.md)
+                              </p>
+                              <p className="text-[11px] text-indigo-700/90 dark:text-indigo-300/90">
+                                Calculado en días hábiles bancarios CNBV tras tu fecha de corte.
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            {dueStatementCards.map(({ card, info }) => (
+                              <div
+                                key={card.id}
+                                className="p-3 rounded-2xl bg-white/85 dark:bg-slate-950/75 border border-indigo-200 dark:border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {card.card_image && (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={card.card_image}
+                                      alt={card.name}
+                                      className="w-10 aspect-[86/53] rounded object-cover shadow-sm border border-black/10 dark:border-white/15 shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                      {card.name}
+                                      {card.last4 ? ` ••${card.last4}` : ""}
+                                    </p>
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                      Corte: <strong>{formatShortDateEs(info.cutoffDate)}</strong> •
+                                      Disponible:{" "}
+                                      <strong>{formatShortDateEs(info.readyDate)}</strong> (
+                                      {info.delayBusinessDays}d hábiles
+                                      {info.adjustedForNonBusinessDays
+                                        ? " • recorrido por inhábil"
+                                        : ""}
+                                      )
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setImportAccountId(String(card.id));
+                                      setTab("settings");
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer transition"
+                                  >
+                                    Subir .md
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={dismissingStatementId === card.id}
+                                    onClick={() =>
+                                      handleMarkStatementChecked(card.id, info.cycleKey)
+                                    }
+                                    className="px-3 py-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {dismissingStatementId === card.id ? "..." : "Ya lo subí"}
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {urgentCreditCards.length > 0 && (
                         <div className="rounded-3xl bg-rose-50 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/40 p-4 space-y-3">
                           <div className="flex items-center gap-2 text-rose-800 dark:text-rose-200">
@@ -1032,6 +1153,11 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                         </span>
                                       )}
                                       {renderReimbBadge(tx)}
+                                      {tx.balance_delta_cents === 0 && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">
+                                          Solo historial
+                                        </span>
+                                      )}
                                     </div>
                                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                       {formatDateEs(tx.date)} • {tx.account_name}
@@ -1175,6 +1301,11 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       </button>
                                     )}
                                     {renderReimbBadge(tx)}
+                                    {tx.balance_delta_cents === 0 && (
+                                      <span className="px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">
+                                        Solo historial
+                                      </span>
+                                    )}
                                     {tx.type === "expense" &&
                                       tx.is_reimbursable === 1 &&
                                       tx.reimbursement_status === "pending" && (
@@ -1271,6 +1402,16 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                 />
               )}
 
+              {tab === "settings" && (
+                <SettingsTab
+                  accounts={accounts}
+                  categories={categories}
+                  initialImportAccountId={importAccountId}
+                  onRefresh={loadData}
+                  onOpenSecurity={() => setTab("security")}
+                />
+              )}
+
               {tab === "security" && (
                 <SecurityTab
                   username={user.username}
@@ -1307,12 +1448,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
           <Plus className="w-7 h-7" />
         </button>
 
-        {navItems.slice(2).map((item) => (
+        {navItems.slice(2, 4).map((item) => (
           <button
             key={item.key}
             onClick={() => setTab(item.key)}
             className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[11px] font-medium ${
-              tab === item.key
+              tab === item.key || (item.key === "settings" && tab === "security")
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-slate-500 dark:text-slate-400"
             }`}

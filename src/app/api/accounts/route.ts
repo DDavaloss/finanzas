@@ -41,6 +41,7 @@ export async function POST(req: Request) {
     creditLimit?: string | number;
     cutoffDay?: number | null;
     paymentDay?: number | null;
+    statementReadyDays?: number | null;
     annualRate?: string | number;
     exchangeRate?: string | number;
     annualFee?: string | number;
@@ -120,6 +121,14 @@ export async function POST(req: Request) {
     body.cutoffDay && body.cutoffDay >= 1 && body.cutoffDay <= 31 ? body.cutoffDay : null;
   const paymentDay =
     body.paymentDay && body.paymentDay >= 1 && body.paymentDay <= 31 ? body.paymentDay : null;
+  const statementReadyDays =
+    type === "credit" &&
+    body.statementReadyDays !== undefined &&
+    body.statementReadyDays !== null &&
+    String(body.statementReadyDays).trim() !== "" &&
+    Number.isFinite(Number(body.statementReadyDays))
+      ? Math.min(15, Math.max(0, Math.floor(Number(body.statementReadyDays))))
+      : null;
   const annualFeeCents =
     type === "credit" && body.annualFee !== undefined && Number(body.annualFee) > 0
       ? Math.round(Number(body.annualFee) * 100)
@@ -155,10 +164,10 @@ export async function POST(req: Request) {
     .prepare(
       `INSERT INTO accounts (
         name, type, institution, last4, currency, balance_cents, credit_limit_cents,
-        cutoff_day, payment_day, annual_rate, exchange_rate,
+        cutoff_day, payment_day, statement_ready_days, annual_rate, exchange_rate,
         annual_fee_cents, annual_fee_month, min_balance_cents, account_role,
         sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -170,6 +179,7 @@ export async function POST(req: Request) {
       creditLimitCents,
       cutoffDay,
       paymentDay,
+      statementReadyDays,
       annualRate,
       exchangeRate,
       annualFeeCents,

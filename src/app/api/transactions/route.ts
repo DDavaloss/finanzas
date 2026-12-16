@@ -87,6 +87,7 @@ export async function POST(req: Request) {
     installmentsTotal?: number;
     installmentsCurrent?: number;
     msiDebtMode?: "full" | "remaining" | "already_included";
+    affectBalance?: boolean;
     isReimbursable?: boolean;
     reimbursementStatus?: "none" | "pending" | "paid";
     reimbursedBy?: string;
@@ -141,8 +142,9 @@ export async function POST(req: Request) {
       ? Math.min(installmentsTotal, Math.max(1, Math.floor(body.installmentsCurrent)))
       : 1;
 
-  let balanceDeltaCents = amountCents;
-  if (type === "expense" && installmentsTotal > 1) {
+  const affectBalance = body.affectBalance !== false;
+  let balanceDeltaCents = affectBalance ? amountCents : 0;
+  if (affectBalance && type === "expense" && installmentsTotal > 1) {
     const mode = body.msiDebtMode || (installmentsCurrent > 1 ? "already_included" : "full");
     if (mode === "already_included") {
       balanceDeltaCents = 0;

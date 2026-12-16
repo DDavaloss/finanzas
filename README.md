@@ -19,11 +19,16 @@ Es una bóveda financiera personal 100% privada (un solo usuario dueño) donde t
 - **Tarjetas de Crédito y Días Hábiles Bancarios (México / CNBV)**:
   - Calcula el **día de pago sugerido** (+20 días naturales desde el corte), recorriendo tanto el corte como el pago al **siguiente día hábil bancario** si cae en fin de semana o día inhábil oficial en México (incluyendo Jueves/Viernes Santo, 2 nov, 12 dic, puentes oficiales, etc.).
   - **Alerta de pago próximo (2 días antes)**: muestra un aviso destacado en *Resumen* cuando una tarjeta con deuda está a 2 días o menos de su fecha límite, con botón directo para registrar el pago.
+  - **Aviso de estado de cuenta disponible**: calcula en **días hábiles bancarios CNBV** cuándo descargar y subir el `.md` de cada tarjeta según el banco (*Nu: 1d, Openbank/Mercado Pago/BBVA/Santander: 2d, Banorte/Banamex: 3d, HSBC: 4d*), recorriendo fines de semana y festivos, con opción de personalizar los días por tarjeta y botón directo **Subir .md**.
   - **Calendario de Tarjetas**: muestra días restantes para corte, pago límite, anualidad (mensual o mes específico) y un **tip inteligente de compra grande (~50 días sin intereses)** según la cercanía a tu fecha de corte.
   - **Meses Sin Intereses (MSI)**: registra compras eligiendo en qué mes vas (ej. `Mes 7 de 12`) sin duplicar la deuda si ya estaba en el saldo de tu tarjeta, con seguimiento de mensualidad, saldo restante y botones `+1 mes` / `Liquidar`.
 - **Movimientos y Calendario en Español**:
   - Selector de fecha en formato **`DIA/MES/AÑO` (`DD/MM/YYYY`)** con semana empezando en **lunes**.
   - En **Pago TDC** y **Traspaso**, las cuentas de origen y destino son mutuamente excluyentes (sin duplicados) e incluyen botón rápido de **Intercambiar**.
+  - Opción **"Descontar / actualizar saldo de la cuenta y patrimonio"** (activar o desactivar por movimiento): permite capturar gastos/compras **Solo historial** cuando cuadras manualmente desde tu estado de cuenta sin alterar tu Patrimonio Neto.
+- **Ajustes: Importador / Conciliador `.md` y Automatizaciones (`/api/ingest`)**:
+  - **Importador y conciliador de estados de cuenta**: sube archivos `.md` / `.csv` o pega movimientos; compara contra tus registros actuales para detectar coincidencias y evitar duplicados, categoriza automáticamente, y opcionalmente actualiza el saldo al corte.
+  - **Tokens privados + Endpoint `/api/ingest`**: listo para conectar **Apple Pay (Atajos de iPhone)**, **SMS del banco (Atajos)** y **Correos bancarios (Gmail / Google Apps Script)** con simulador de pruebas e historial de eventos en vivo dentro de la pestaña *Ajustes*.
 - **SOFIPOs y Estrategia de Saldos Mínimos**:
   - Calcula el rendimiento **diario, mensual y anual** según la tasa anual (GAT) configurada, con botón **`+ Abonar día`**.
   - **Alertas de saldo mínimo**: avisa si una cuenta de débito bajó del saldo mínimo requerido para evitar comisiones por manejo de cuenta, y calcula el **excedente sin rendimiento** listo para mover a SOFIPOs.

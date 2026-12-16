@@ -38,6 +38,8 @@ export async function PATCH(
     creditLimit?: number;
     cutoffDay?: number | null;
     paymentDay?: number | null;
+    statementReadyDays?: number | null;
+    statementCheckedCycle?: string;
     annualRate?: number;
     exchangeRate?: number;
     annualFee?: number;
@@ -157,6 +159,20 @@ export async function PATCH(
     body.cutoffDay !== undefined ? body.cutoffDay : (existing.cutoff_day as number | null);
   const paymentDay =
     body.paymentDay !== undefined ? body.paymentDay : (existing.payment_day as number | null);
+  const statementReadyDays =
+    type !== "credit"
+      ? null
+      : body.statementReadyDays !== undefined
+      ? body.statementReadyDays !== null &&
+        String(body.statementReadyDays).trim() !== "" &&
+        Number.isFinite(Number(body.statementReadyDays))
+        ? Math.min(15, Math.max(0, Math.floor(Number(body.statementReadyDays))))
+        : null
+      : (existing.statement_ready_days as number | null);
+  const statementCheckedCycle =
+    body.statementCheckedCycle !== undefined
+      ? String(body.statementCheckedCycle).trim().slice(0, 16)
+      : String(existing.statement_checked_cycle || "");
   const annualRate =
     body.annualRate !== undefined && Number.isFinite(Number(body.annualRate))
       ? Math.max(0, Math.min(200, Number(body.annualRate)))
@@ -224,7 +240,8 @@ export async function PATCH(
     db.prepare(
       `UPDATE accounts
        SET name = ?, type = ?, institution = ?, last4 = ?, currency = ?, balance_cents = ?, credit_limit_cents = ?,
-           cutoff_day = ?, payment_day = ?, annual_rate = ?, exchange_rate = ?,
+           cutoff_day = ?, payment_day = ?, statement_ready_days = ?, statement_checked_cycle = ?,
+           annual_rate = ?, exchange_rate = ?,
            annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
            clabe = ?, account_number = ?, client_number = ?, bank_username = ?, branch_office = ?, card_image = ?,
            color = ?, is_archived = ?
@@ -239,6 +256,8 @@ export async function PATCH(
       creditLimitCents,
       cutoffDay,
       paymentDay,
+      statementReadyDays,
+      statementCheckedCycle,
       annualRate,
       exchangeRate,
       annualFeeCents,
