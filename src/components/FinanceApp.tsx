@@ -37,7 +37,7 @@ import {
   getNextCardCycleInfo,
   getStatementReminderInfo,
 } from "@/lib/mx-calendar";
-import { usePrivacyMode } from "@/lib/privacy";
+import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import TransactionModal from "./TransactionModal";
 import AccountsTab from "./AccountsTab";
 import SecurityTab from "./SecurityTab";
@@ -54,6 +54,7 @@ interface FinanceAppProps {
 
 export default function FinanceApp({ user }: FinanceAppProps) {
   const privacyMode = usePrivacyMode();
+  const privacyDigits = usePrivacyDigits();
   const [tab, setTab] = useState<TabKey>("dashboard");
   const [month, setMonth] = useState(getCurrentMonthPrefix());
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -404,10 +405,16 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         <Wallet className="w-4 h-4" />
                       </div>
                       <p className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-                        {formatMoney(summary.netWorthCents, "MXN", privacyMode)}
+                        {formatMoney(summary.netWorthCents, "MXN", privacyMode, privacyDigits)}
                       </p>
                       <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5">
-                        Liquidez: {formatMoney(summary.totalLiquidityCents, "MXN", privacyMode)}
+                        Liquidez:{" "}
+                        {formatMoney(
+                          summary.totalLiquidityCents,
+                          "MXN",
+                          privacyMode,
+                          privacyDigits
+                        )}
                       </p>
                     </div>
 
@@ -417,7 +424,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         <TrendingUp className="w-4 h-4" />
                       </div>
                       <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                        {formatMoney(summary.monthIncomeCents, "MXN", privacyMode)}
+                        {formatMoney(summary.monthIncomeCents, "MXN", privacyMode, privacyDigits)}
                       </p>
                       <button
                         onClick={() => openNewTx("income")}
@@ -433,21 +440,33 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         <TrendingDown className="w-4 h-4" />
                       </div>
                       <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                        {formatMoney(summary.monthExpenseCents, "MXN", privacyMode)}
+                        {formatMoney(summary.monthExpenseCents, "MXN", privacyMode, privacyDigits)}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                        Deuda TDC: {formatMoney(summary.totalCreditDebtCents, "MXN", privacyMode)}
+                        Deuda TDC:{" "}
+                        {formatMoney(
+                          summary.totalCreditDebtCents,
+                          "MXN",
+                          privacyMode,
+                          privacyDigits
+                        )}
                       </p>
                       {summary.monthMsiCents > 0 && (
                         <p className="text-[11px] text-indigo-600 dark:text-indigo-300 mt-1">
                           Mensualidades MSI este mes:{" "}
-                          {formatMoney(summary.monthMsiCents, "MXN", privacyMode)}
+                          {formatMoney(summary.monthMsiCents, "MXN", privacyMode, privacyDigits)}
                         </p>
                       )}
                       {summary.monthThirdPartyCents > 0 && (
                         <p className="text-[11px] text-amber-600 dark:text-amber-300 mt-1">
                           Por fuera / Terceros:{" "}
-                          {formatMoney(summary.monthThirdPartyCents, "MXN", privacyMode)} (excluido)
+                          {formatMoney(
+                            summary.monthThirdPartyCents,
+                            "MXN",
+                            privacyMode,
+                            privacyDigits
+                          )}{" "}
+                          (excluido)
                         </p>
                       )}
                     </div>
@@ -603,7 +622,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                         </strong>{" "}
                                         • Deuda:{" "}
                                         <strong className="font-mono text-rose-700 dark:text-rose-300">
-                                          {formatMoney(card.balance_cents, card.currency, privacyMode)}
+                                          {formatMoney(
+                                            card.balance_cents,
+                                            card.currency,
+                                            privacyMode,
+                                            privacyDigits
+                                          )}
                                         </strong>
                                       </p>
                                     </div>
@@ -632,16 +656,29 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                             {accountsAtRisk.map((acc) => (
                               <p key={acc.id} className="text-rose-700 dark:text-rose-300/90">
                                 • <strong>{acc.name}</strong>: tienes{" "}
-                                {formatMoney(acc.balance_cents, acc.currency, privacyMode)}, faltan{" "}
+                                {formatMoney(
+                                  acc.balance_cents,
+                                  acc.currency,
+                                  privacyMode,
+                                  privacyDigits
+                                )}
+                                , faltan{" "}
                                 <strong>
                                   {formatMoney(
                                     acc.min_balance_cents - acc.balance_cents,
                                     acc.currency,
-                                    privacyMode
+                                    privacyMode,
+                                    privacyDigits
                                   )}
                                 </strong>{" "}
                                 para cubrir el mínimo de{" "}
-                                {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)}.
+                                {formatMoney(
+                                  acc.min_balance_cents,
+                                  acc.currency,
+                                  privacyMode,
+                                  privacyDigits
+                                )}
+                                .
                               </p>
                             ))}
                           </div>
@@ -654,7 +691,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                           <div className="text-xs space-y-0.5">
                             <p className="font-semibold text-sky-800 dark:text-sky-200">
                               Dinero excedente sin rendimiento:{" "}
-                              {formatMoney(summary.idleExcessMxnCents, "MXN", privacyMode)}
+                              {formatMoney(
+                                summary.idleExcessMxnCents,
+                                "MXN",
+                                privacyMode,
+                                privacyDigits
+                              )}
                             </p>
                             <p className="text-slate-600 dark:text-slate-300">
                               Es el saldo arriba de tus mínimos en cuentas al 0%. Puedes moverlo a
@@ -679,7 +721,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         <span className="text-xs text-slate-500 dark:text-slate-400">
                           Total pendiente:{" "}
                           <strong className="text-amber-700 dark:text-amber-300 font-mono">
-                            {formatMoney(summary.pendingReimbursementsCents, "MXN", privacyMode)}
+                            {formatMoney(
+                              summary.pendingReimbursementsCents,
+                              "MXN",
+                              privacyMode,
+                              privacyDigits
+                            )}
                           </strong>
                         </span>
                       </div>
@@ -715,7 +762,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                 </div>
                                 <div className="flex items-center gap-2.5 shrink-0">
                                   <span className="text-sm font-mono font-semibold text-amber-700 dark:text-amber-300">
-                                    {formatMoney(tx.amount_cents, curr, privacyMode)}
+                                    {formatMoney(tx.amount_cents, curr, privacyMode, privacyDigits)}
                                   </span>
                                   <button
                                     onClick={() => startCollect(tx.id)}
@@ -780,7 +827,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                             const feeStr = formatMoney(
                               card.annual_fee_cents,
                               card.currency,
-                              privacyMode
+                              privacyMode,
+                              privacyDigits
                             );
                             if (card.annual_fee_month === 0) {
                               annualText = `${feeStr}/año (mensual)`;
@@ -822,7 +870,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                                       Deuda:{" "}
                                       <strong className="text-rose-600 dark:text-rose-300 font-mono">
-                                        {formatMoney(card.balance_cents, card.currency, privacyMode)}
+                                        {formatMoney(
+                                          card.balance_cents,
+                                          card.currency,
+                                          privacyMode,
+                                          privacyDigits
+                                        )}
                                       </strong>
                                     </p>
                                   </div>
@@ -919,7 +972,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                             {formatMoney(
                               summary.yieldSummary.totalPrincipalMxnCents,
                               "MXN",
-                              privacyMode
+                              privacyMode,
+                              privacyDigits
                             )}
                           </strong>
                         </span>
@@ -928,20 +982,39 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">Diario</p>
                           <p className="text-base sm:text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            +{formatMoney(summary.yieldSummary.dailyMxnCents, "MXN", privacyMode)}/día
+                            +
+                            {formatMoney(
+                              summary.yieldSummary.dailyMxnCents,
+                              "MXN",
+                              privacyMode,
+                              privacyDigits
+                            )}
+                            /día
                           </p>
                         </div>
                         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">Mensual</p>
                           <p className="text-base sm:text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            +{formatMoney(summary.yieldSummary.monthlyMxnCents, "MXN", privacyMode)}
+                            +
+                            {formatMoney(
+                              summary.yieldSummary.monthlyMxnCents,
+                              "MXN",
+                              privacyMode,
+                              privacyDigits
+                            )}
                             /mes
                           </p>
                         </div>
                         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">Anual</p>
                           <p className="text-base sm:text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-                            +{formatMoney(summary.yieldSummary.annualMxnCents, "MXN", privacyMode)}
+                            +
+                            {formatMoney(
+                              summary.yieldSummary.annualMxnCents,
+                              "MXN",
+                              privacyMode,
+                              privacyDigits
+                            )}
                             /año
                           </p>
                         </div>
@@ -963,13 +1036,18 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                           <span>
                             Mensual:{" "}
                             <strong className="text-indigo-600 dark:text-indigo-300 font-mono">
-                              {formatMoney(summary.monthMsiCents, "MXN", privacyMode)}
+                              {formatMoney(summary.monthMsiCents, "MXN", privacyMode, privacyDigits)}
                             </strong>
                           </span>
                           <span>
                             Pendiente total:{" "}
                             <strong className="text-slate-900 dark:text-white font-mono">
-                              {formatMoney(summary.activeMsiRemainingCents, "MXN", privacyMode)}
+                              {formatMoney(
+                                summary.activeMsiRemainingCents,
+                                "MXN",
+                                privacyMode,
+                                privacyDigits
+                              )}
                             </strong>
                           </span>
                         </div>
@@ -1019,7 +1097,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                     </div>
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                       {tx.account_name} • Total:{" "}
-                                      {formatMoney(tx.amount_cents, curr, privacyMode)}
+                                      {formatMoney(tx.amount_cents, curr, privacyMode, privacyDigits)}
                                     </p>
                                   </div>
                                 </div>
@@ -1047,13 +1125,13 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                 <span>
                                   Mensualidad:{" "}
                                   <strong className="text-slate-800 dark:text-slate-200 font-mono">
-                                    {formatMoney(monthlyCents, curr, privacyMode)}
+                                    {formatMoney(monthlyCents, curr, privacyMode, privacyDigits)}
                                   </strong>
                                 </span>
                                 <span>
                                   Restante:{" "}
                                   <strong className="text-indigo-600 dark:text-indigo-300 font-mono">
-                                    {formatMoney(remainingCents, curr, privacyMode)}
+                                    {formatMoney(remainingCents, curr, privacyMode, privacyDigits)}
                                   </strong>
                                 </span>
                               </div>
@@ -1085,7 +1163,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                     {cat.name}
                                   </span>
                                   <span className="text-slate-800 dark:text-slate-200 font-mono">
-                                    {formatMoney(cat.total_cents, "MXN", privacyMode)}
+                                    {formatMoney(cat.total_cents, "MXN", privacyMode, privacyDigits)}
                                   </span>
                                 </div>
                                 <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -1180,7 +1258,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       : tx.type === "expense"
                                       ? "-"
                                       : ""}
-                                    {formatMoney(tx.amount_cents, curr, privacyMode)}
+                                    {formatMoney(tx.amount_cents, curr, privacyMode, privacyDigits)}
                                   </span>
                                   {curr !== "MXN" && (
                                     <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
@@ -1188,7 +1266,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       {formatMoney(
                                         Math.round(tx.amount_cents * fx),
                                         "MXN",
-                                        privacyMode
+                                        privacyMode,
+                                        privacyDigits
                                       )}{" "}
                                       MXN
                                     </span>
@@ -1342,7 +1421,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       : tx.type === "expense"
                                       ? "-"
                                       : ""}
-                                    {formatMoney(tx.amount_cents, curr, privacyMode)}
+                                    {formatMoney(tx.amount_cents, curr, privacyMode, privacyDigits)}
                                   </span>
                                   {curr !== "MXN" && (
                                     <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
@@ -1350,7 +1429,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                       {formatMoney(
                                         Math.round(tx.amount_cents * fx),
                                         "MXN",
-                                        privacyMode
+                                        privacyMode,
+                                        privacyDigits
                                       )}{" "}
                                       MXN
                                     </span>

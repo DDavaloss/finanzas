@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Mail,
@@ -17,6 +19,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { Account, Category } from "@/types/finance";
+import { formatMoney } from "@/lib/format";
+import {
+  setPrivacyDigits,
+  togglePrivacyMode,
+  usePrivacyDigits,
+  usePrivacyMode,
+} from "@/lib/privacy";
 import ImportStatementPanel from "./ImportStatementPanel";
 
 interface AutomationTokenRow {
@@ -100,6 +109,8 @@ export default function SettingsTab({
   onRefresh,
   onOpenSecurity,
 }: SettingsTabProps) {
+  const privacyMode = usePrivacyMode();
+  const privacyDigits = usePrivacyDigits();
   const [tokens, setTokens] = useState<AutomationTokenRow[]>([]);
   const [logs, setLogs] = useState<AutomationLogRow[]>([]);
   const [label, setLabel] = useState("Apple Pay iPhone");
@@ -255,6 +266,78 @@ export default function SettingsTab({
           <Shield className="w-3.5 h-3.5 text-emerald-500" />
           Ir a Seguridad y 2FA
         </button>
+      </div>
+
+      {/* 0. Privacy Mode Digits Setting */}
+      <div className="rounded-3xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              {privacyMode ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+            </div>
+            <div>
+              <h3 className="font-semibold text-slate-900 dark:text-white">
+                Privacidad (Vista del ojito)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Elige cuántos dígitos visibles mostrar en montos al activar el ojito (mínimo 2,
+                máximo 5).
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={togglePrivacyMode}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              privacyMode
+                ? "bg-amber-500/20 border-amber-500/40 text-amber-800 dark:text-amber-200"
+                : "bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            }`}
+          >
+            {privacyMode ? "Ojito: Activado" : "Ojito: Desactivado"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            { digits: 2, desc: "Solo centavos" },
+            { digits: 3, desc: "Centavos + 1 dígito" },
+            { digits: 4, desc: "Centavos + 2 dígitos" },
+            { digits: 5, desc: "Centavos + 3 dígitos" },
+          ].map((opt) => {
+            const active = privacyDigits === opt.digits;
+            return (
+              <button
+                key={opt.digits}
+                type="button"
+                onClick={() => setPrivacyDigits(opt.digits)}
+                className={`p-2.5 rounded-2xl border text-left transition cursor-pointer ${
+                  active
+                    ? "bg-emerald-500/15 border-emerald-500 text-emerald-900 dark:text-emerald-200"
+                    : "bg-slate-50 dark:bg-slate-950/70 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700"
+                }`}
+              >
+                <span className="block text-xs font-bold">{opt.digits} dígitos</span>
+                <span className="block text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {opt.desc}
+                </span>
+                <span className="block text-[11px] font-mono font-semibold mt-1 text-slate-900 dark:text-white">
+                  {formatMoney(2081033, "MXN", true, opt.digits)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
+          <span className="text-slate-600 dark:text-slate-400">
+            Ejemplo con <strong>$20,810.33</strong>:
+          </span>
+          <span className="font-mono font-bold text-slate-900 dark:text-white">
+            {formatMoney(2081033, "MXN", true, privacyDigits)}
+          </span>
+        </div>
       </div>
 
       {/* 1. Statement Markdown Importer & Reconciler */}

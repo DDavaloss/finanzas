@@ -13,15 +13,25 @@ export const MONTH_NAMES_ES = [
   "Diciembre",
 ];
 
-export function formatMoney(cents: number, currency = "MXN", hidden = false): string {
+export function formatMoney(
+  cents: number,
+  currency = "MXN",
+  hidden = false,
+  visibleDigits = 2
+): string {
   if (hidden) {
+    const digits = Math.min(5, Math.max(2, Math.floor(visibleDigits)));
     const absCents = Math.abs(Math.round(cents));
     const centsStr = String(absCents % 100).padStart(2, "0");
+    const intStr = String(Math.floor(absCents / 100));
+    const intDigitsToShow = digits - 2;
+    const shownInt = intDigitsToShow > 0 ? intStr.slice(-intDigitsToShow) : "";
+    const maskDots = "••••".slice(0, Math.max(2, 4 - Math.max(0, intDigitsToShow - 1)));
     const sign = cents < 0 ? "-" : "";
     if (currency === "MXN") {
-      return `${sign}$••••.${centsStr}`;
+      return `${sign}$${maskDots}${shownInt}.${centsStr}`;
     }
-    return `${sign}••••.${centsStr} ${currency}`;
+    return `${sign}${maskDots}${shownInt}.${centsStr} ${currency}`;
   }
   const amount = cents / 100;
   try {

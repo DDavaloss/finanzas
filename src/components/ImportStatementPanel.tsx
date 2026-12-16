@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Account, Category } from "@/types/finance";
 import { formatDateEs, formatMoney } from "@/lib/format";
-import { usePrivacyMode } from "@/lib/privacy";
+import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import AccountSelect from "./AccountSelect";
 
 interface ReconcileRow {
@@ -52,6 +52,7 @@ export default function ImportStatementPanel({
   onImported,
 }: ImportStatementPanelProps) {
   const privacyMode = usePrivacyMode();
+  const privacyDigits = usePrivacyDigits();
   const [accountId, setAccountId] = useState<string>(
     initialAccountId && accounts.some((a) => String(a.id) === initialAccountId)
       ? initialAccountId
@@ -314,7 +315,8 @@ export default function ImportStatementPanel({
                     {formatMoney(
                       summary.totalChargesCents,
                       selectedAccount?.currency || "MXN",
-                      privacyMode
+                      privacyMode,
+                      privacyDigits
                     )}
                   </strong>
                 </div>
@@ -409,7 +411,8 @@ export default function ImportStatementPanel({
                           {formatMoney(
                             row.amountCents,
                             selectedAccount?.currency || "MXN",
-                            privacyMode
+                            privacyMode,
+                            privacyDigits
                           )}
                         </span>
                       </div>

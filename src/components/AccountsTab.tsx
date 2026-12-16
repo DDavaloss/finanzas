@@ -37,7 +37,7 @@ import {
   maskSensitiveText,
   MONTH_NAMES_ES,
 } from "@/lib/format";
-import { usePrivacyMode } from "@/lib/privacy";
+import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
   getNextCardCycleInfo,
@@ -167,6 +167,7 @@ async function resizeCardImage(file: File): Promise<string> {
 
 export default function AccountsTab({ accounts, totpEnabled, onRefresh }: AccountsTabProps) {
   const privacyMode = usePrivacyMode();
+  const privacyDigits = usePrivacyDigits();
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -206,7 +207,8 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   const [fxLoading, setFxLoading] = useState(false);
   const [aboningId, setAboningId] = useState<number | null>(null);
   const [reordering, setReordering] = useState(false);
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragAccountId, setDragAccountId] = useState<number | null>(null);
+  const [filterType, setFilterType] = useState<"all" | AccountType>("all");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [expandedDetailsId, setExpandedDetailsId] = useState<number | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -470,24 +472,42 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
     }
   }
 
-  function moveAccount(index: number, delta: -1 | 1) {
-    const targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= accounts.length || reordering) return;
+  const filteredAccounts =
+    filterType === "all" ? accounts : accounts.filter((a) => a.type === filterType);
+
+  function moveAccount(accId: number, delta: -1 | 1) {
+    const filteredIdx = filteredAccounts.findIndex((a) => a.id === accId);
+    const targetFilteredIdx = filteredIdx + delta;
+    if (
+      filteredIdx < 0 ||
+      targetFilteredIdx < 0 ||
+      targetFilteredIdx >= filteredAccounts.length ||
+      reordering
+    ) {
+      return;
+    }
+    const targetId = filteredAccounts[targetFilteredIdx].id;
+    const fromFull = accounts.findIndex((a) => a.id === accId);
+    const toFull = accounts.findIndex((a) => a.id === targetId);
+    if (fromFull < 0 || toFull < 0) return;
     const copy = [...accounts];
-    const [item] = copy.splice(index, 1);
-    copy.splice(targetIndex, 0, item);
+    const [item] = copy.splice(fromFull, 1);
+    copy.splice(toFull, 0, item);
     saveReorder(copy);
   }
 
-  function handleDrop(targetIndex: number) {
-    if (dragIndex === null || dragIndex === targetIndex || reordering) {
-      setDragIndex(null);
+  function handleDrop(targetAccId: number) {
+    if (dragAccountId === null || dragAccountId === targetAccId || reordering) {
+      setDragAccountId(null);
       return;
     }
+    const fromFull = accounts.findIndex((a) => a.id === dragAccountId);
+    const toFull = accounts.findIndex((a) => a.id === targetAccId);
+    setDragAccountId(null);
+    if (fromFull < 0 || toFull < 0) return;
     const copy = [...accounts];
-    const [item] = copy.splice(dragIndex, 1);
-    copy.splice(targetIndex, 0, item);
-    setDragIndex(null);
+    const [item] = copy.splice(fromFull, 1);
+    copy.splice(toFull, 0, item);
     saveReorder(copy);
   }
 
@@ -542,7 +562,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
 
   function formatAnnualFeeLabel(acc: Account): string {
     if (!acc.annual_fee_cents || acc.annual_fee_cents <= 0) return "Sin anualidad";
-    const feeStr = formatMoney(acc.annual_fee_cents, acc.currency, privacyMode);
+    const feeStr = formatMoney(acc.annual_fee_cents, acc.currency, privacyMode, privacyDigits);
     if (acc.annual_fee_month === 0) return `Anualidad: ${feeStr} (mensual)`;
     if (
       acc.annual_fee_month !== null &&
@@ -629,6 +649,79 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
         </div>
       </div>
 
+      {accounts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { key: "all", label: "Todas", count: accounts.length, alwaysShow: true },
+              {
+                key: "debit",
+                label: "Débito",
+                count: accounts.filter((a) => a.type === "debit").length,
+                alwaysShow: true,
+              },
+              {
+                key: "credit",
+                label: "Crédito",
+                count: accounts.filter((a) => a.type === "credit").length,
+                alwaysShow: true,
+              },
+              {
+                key: "savings",
+                label: "Ahorro / SOFIPO",
+                count: accounts.filter((a) => a.type === "savings").length,
+                alwaysShow: true,
+              },
+              {
+                key: "cash",
+                label: "Efectivo / Divisas",
+                count: accounts.filter((a) => a.type === "cash").length,
+                alwaysShow: true,
+              },
+              {
+                key: "investment",
+                label: "Inversión",
+                count: accounts.filter((a) => a.type === "investment").length,
+                alwaysShow: false,
+              },
+              {
+                key: "crypto",
+                label: "Cripto",
+                count: accounts.filter((a) => a.type === "crypto").length,
+                alwaysShow: false,
+              },
+            ] as Array<{ key: "all" | AccountType; label: string; count: number; alwaysShow: boolean }>
+          )
+            .filter((item) => item.alwaysShow || item.count > 0)
+            .map((item) => {
+              const active = filterType === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setFilterType(item.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    active
+                      ? "bg-emerald-500 border-emerald-500 text-slate-950"
+                      : "bg-white dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                      active
+                        ? "bg-slate-950/15 text-slate-950"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+        </div>
+      )}
+
       {accounts.length === 0 ? (
         <div className="p-8 text-center rounded-3xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none">
           <CreditCard className="w-10 h-10 text-slate-400 dark:text-slate-500 mx-auto mb-3" />
@@ -645,9 +738,22 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
             Agregar primera cuenta
           </button>
         </div>
+      ) : filteredAccounts.length === 0 ? (
+        <div className="p-8 text-center rounded-3xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none">
+          <p className="text-slate-700 dark:text-slate-300 font-medium text-sm">
+            No tienes cuentas registradas en esta categoría.
+          </p>
+          <button
+            type="button"
+            onClick={() => setFilterType("all")}
+            className="mt-3 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs cursor-pointer"
+          >
+            Ver todas las cuentas
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {accounts.map((acc, index) => {
+          {filteredAccounts.map((acc, index) => {
             const isCredit = acc.type === "credit";
             const utilization =
               isCredit && acc.credit_limit_cents > 0
@@ -679,11 +785,11 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
               <div
                 key={acc.id}
                 draggable
-                onDragStart={() => setDragIndex(index)}
+                onDragStart={() => setDragAccountId(acc.id)}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={() => handleDrop(index)}
+                onDrop={() => handleDrop(acc.id)}
                 className={`relative overflow-hidden rounded-3xl bg-white dark:bg-slate-900/80 border shadow-sm dark:shadow-none p-5 flex flex-col justify-between gap-4 transition ${
-                  dragIndex === index
+                  dragAccountId === acc.id
                     ? "border-emerald-500 opacity-75"
                     : "border-slate-200 dark:border-slate-800/80"
                 }`}
@@ -743,7 +849,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                     </span>
                     <button
                       type="button"
-                      onClick={() => moveAccount(index, -1)}
+                      onClick={() => moveAccount(acc.id, -1)}
                       disabled={index === 0 || reordering}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
                       title="Subir"
@@ -752,8 +858,8 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                     </button>
                     <button
                       type="button"
-                      onClick={() => moveAccount(index, 1)}
-                      disabled={index === accounts.length - 1 || reordering}
+                      onClick={() => moveAccount(acc.id, 1)}
+                      disabled={index === filteredAccounts.length - 1 || reordering}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
                       title="Bajar"
                     >
@@ -791,12 +897,12 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           : "text-slate-900 dark:text-white"
                       }`}
                     >
-                      {formatMoney(acc.balance_cents, acc.currency, privacyMode)}
+                      {formatMoney(acc.balance_cents, acc.currency, privacyMode, privacyDigits)}
                     </p>
 
                     {acc.currency !== "MXN" && (
                       <p className="text-xs text-sky-600 dark:text-sky-400/90 mt-1 font-mono">
-                        ≈ {formatMoney(mxnEquivCents, "MXN", privacyMode)} MXN (TC:{" "}
+                        ≈ {formatMoney(mxnEquivCents, "MXN", privacyMode, privacyDigits)} MXN (TC:{" "}
                         {acc.exchange_rate})
                       </p>
                     )}
@@ -940,10 +1046,17 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           {formatMoney(
                             acc.min_balance_cents - acc.balance_cents,
                             acc.currency,
-                            privacyMode
+                            privacyMode,
+                            privacyDigits
                           )}{" "}
                           para el mínimo (
-                          {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
+                          {formatMoney(
+                            acc.min_balance_cents,
+                            acc.currency,
+                            privacyMode,
+                            privacyDigits
+                          )}
+                          )
                         </p>
                       ) : acc.annual_rate === 0 && acc.balance_cents > acc.min_balance_cents ? (
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-sky-700 dark:text-sky-300 text-[11px] font-medium">
@@ -952,15 +1065,29 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           {formatMoney(
                             acc.balance_cents - acc.min_balance_cents,
                             acc.currency,
-                            privacyMode
+                            privacyMode,
+                            privacyDigits
                           )}{" "}
-                          (mínimo {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
+                          (mínimo{" "}
+                          {formatMoney(
+                            acc.min_balance_cents,
+                            acc.currency,
+                            privacyMode,
+                            privacyDigits
+                          )}
+                          )
                         </p>
                       ) : (
                         <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                           Cumple mínimo (
-                          {formatMoney(acc.min_balance_cents, acc.currency, privacyMode)})
+                          {formatMoney(
+                            acc.min_balance_cents,
+                            acc.currency,
+                            privacyMode,
+                            privacyDigits
+                          )}
+                          )
                         </p>
                       )}
                     </div>
@@ -987,19 +1114,19 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Diario</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.dailyCents, acc.currency, privacyMode)}
+                            +{formatMoney(accYield.dailyCents, acc.currency, privacyMode, privacyDigits)}
                           </p>
                         </div>
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Mensual</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.monthlyCents, acc.currency, privacyMode)}
+                            +{formatMoney(accYield.monthlyCents, acc.currency, privacyMode, privacyDigits)}
                           </p>
                         </div>
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Anual</p>
                           <p className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                            +{formatMoney(accYield.annualCents, acc.currency, privacyMode)}
+                            +{formatMoney(accYield.annualCents, acc.currency, privacyMode, privacyDigits)}
                           </p>
                         </div>
                       </div>
@@ -1017,7 +1144,8 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               {formatMoney(
                                 Math.max(0, acc.credit_limit_cents - acc.balance_cents),
                                 acc.currency,
-                                privacyMode
+                                privacyMode,
+                                privacyDigits
                               )}
                             </span>
                           </div>
@@ -1652,7 +1780,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                   {paymentSuggestion && (
                     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 text-[11px] text-sky-800 dark:text-sky-200">
                       <span>
-                        Sugerencia (+20 días hábiles):{" "}
+                        Sugerencia (+20 días naturales):{" "}
                         <strong>día {paymentSuggestion.paymentDay}</strong> (
                         {formatShortDateEs(paymentSuggestion.paymentDate)})
                         {paymentSuggestion.cutoffShifted || paymentSuggestion.paymentShifted
