@@ -29,7 +29,7 @@ import {
   LockKeyhole,
   GripVertical,
 } from "lucide-react";
-import { Account, AccountRole, AccountType } from "@/types/finance";
+import { Account, AccountRole, AccountType, ExternalAccount } from "@/types/finance";
 import {
   calculateYieldCents,
   formatClabe,
@@ -49,6 +49,7 @@ import {
 
 interface AccountsTabProps {
   accounts: Account[];
+  externalAccounts?: ExternalAccount[];
   totpEnabled: boolean;
   onRefresh: () => void;
 }
@@ -166,7 +167,12 @@ async function resizeCardImage(file: File): Promise<string> {
   }
 }
 
-export default function AccountsTab({ accounts, totpEnabled, onRefresh }: AccountsTabProps) {
+export default function AccountsTab({
+  accounts,
+  externalAccounts = [],
+  totpEnabled,
+  onRefresh,
+}: AccountsTabProps) {
   const privacyMode = usePrivacyMode();
   const privacyDigits = usePrivacyDigits();
   const [showModal, setShowModal] = useState(false);
@@ -215,6 +221,13 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareName, setShareName] = useState("Daniel Davalos G.");
   const [selectedShareIds, setSelectedShareIds] = useState<number[]>([]);
+  const [showExtForm, setShowExtForm] = useState(false);
+  const [extPersonName, setExtPersonName] = useState("");
+  const [extBankName, setExtBankName] = useState("");
+  const [extRefType, setExtRefType] = useState<"clabe" | "card">("clabe");
+  const [extLast3, setExtLast3] = useState("");
+  const [extLoading, setExtLoading] = useState(false);
+  const [extError, setExtError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveCurrency =
@@ -236,6 +249,42 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
       ? suggestPaymentFromCutoff(cutoffNum, institution, name)
       : null;
   const statementBankSuggestion = suggestStatementDelayDays(institution, name);
+
+  async function handleAddExternalAccount(e: React.FormEvent) {
+    e.preventDefault();
+    setExtError(null);
+    setExtLoading(true);
+    try {
+      const res = await fetch("/api/external-accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          personName: extPersonName,
+          bankName: extBankName,
+          refType: extRefType,
+          last3: extLast3,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setExtError(data.error || "No se pudo guardar la cuenta externa.");
+      } else {
+        setExtPersonName("");
+        setExtBankName("");
+        setExtLast3("");
+        setShowExtForm(false);
+        onRefresh();
+      }
+    } finally {
+      setExtLoading(false);
+    }
+  }
+
+  async function handleDeleteExternalAccount(id: number, personName: string) {
+    if (!confirm(`¿Eliminar a "${personName}" de tus cuentas externas guardadas?`)) return;
+    await fetch(`/api/external-accounts?id=${id}`, { method: "DELETE" });
+    onRefresh();
+  }
 
   function openCreateModal() {
     setEditingId(null);
@@ -1228,6 +1277,123 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
           })}
         </div>
       )}
+
+      {/* Saved External Accounts */}
+      <div className="rounded-3xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-slate-900 dark:text-white text-sm sm:text-base">
+              Cuentas externas guardadas (para envíos)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Solo guarda nombre de la persona, banco y los últimos 3 dígitos de la CLABE o tarjeta.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setExtError(null);
+              setShowExtForm(!showExtForm);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showExtForm ? "Cancelar" : "Agregar externa"}
+          </button>
+        </div>
+
+        {showExtForm && (
+          <form
+            onSubmit={handleAddExternalAccount}
+            className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5"
+          >
+            {extError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">{extError}</p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                required
+                value={extPersonName}
+                onChange={(e) => setExtPersonName(e.target.value)}
+                placeholder="Nombre de la persona"
+                maxLength={80}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                type="text"
+                required
+                value={extBankName}
+                onChange={(e) => setExtBankName(e.target.value)}
+                placeholder="Banco (ej. Banamex, BBVA, Nu)"
+                maxLength={60}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="grid grid-cols-12 gap-2.5">
+              <select
+                value={extRefType}
+                onChange={(e) => setExtRefType(e.target.value as "clabe" | "card")}
+                className="col-span-5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="clabe">CLABE</option>
+                <option value="card">Tarjeta</option>
+              </select>
+              <input
+                type="text"
+                required
+                inputMode="numeric"
+                maxLength={3}
+                value={extLast3}
+                onChange={(e) => setExtLast3(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                placeholder="Últimos 3 dígitos"
+                className="col-span-4 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={extLoading}
+                className="col-span-3 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {extLoading ? "..." : "Guardar"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {externalAccounts.length === 0 ? (
+          <p className="text-xs text-slate-500 py-2">
+            Aún no tienes cuentas externas guardadas. También puedes agregarlas al hacer un{" "}
+            <strong>Traspaso → A cuenta externa</strong>.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {externalAccounts.map((ext) => (
+              <div
+                key={ext.id}
+                className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {ext.person_name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {ext.bank_name} • {ext.ref_type === "card" ? "Tarjeta" : "CLABE"} •••
+                    <span className="font-mono">{ext.last3}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteExternalAccount(ext.id, ext.person_name)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                  title="Eliminar cuenta externa"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/75 backdrop-blur-sm p-0 sm:p-4">

@@ -57,10 +57,13 @@ export async function GET(req: Request) {
               a.currency as account_currency, a.exchange_rate as account_exchange_rate,
               a.card_image as account_card_image,
               ta.name as to_account_name, ta.type as to_account_type,
+              ea.person_name as external_person_name, ea.bank_name as external_bank_name,
+              ea.ref_type as external_ref_type, ea.last3 as external_last3,
               c.name as category_name, c.color as category_color
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN accounts ta ON ta.id = t.to_account_id
+       LEFT JOIN external_accounts ea ON ea.id = t.external_account_id
        LEFT JOIN categories c ON c.id = t.category_id
        ${where}
        ORDER BY t.date DESC, t.id DESC
@@ -80,6 +83,7 @@ export async function POST(req: Request) {
     amount?: string | number;
     accountId?: number;
     toAccountId?: number | null;
+    externalAccountId?: number | null;
     categoryId?: number | null;
     description?: string;
     merchant?: string;
@@ -115,11 +119,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Selecciona una cuenta o tarjeta válida." }, { status: 400 });
   }
 
+  const externalAccountId =
+    type === "transfer" && body.externalAccountId ? Number(body.externalAccountId) : null;
   const toAccountId =
-    type === "transfer" || type === "card_payment" ? Number(body.toAccountId) : null;
-  if ((type === "transfer" || type === "card_payment") && (!toAccountId || toAccountId === accountId)) {
+    type === "card_payment" || (type === "transfer" && !externalAccountId)
+      ? Number(body.toAccountId)
+      : null;
+  if (type === "card_payment" && (!toAccountId || toAccountId === accountId)) {
     return NextResponse.json(
-      { error: "Selecciona una cuenta de destino diferente a la de origen." },
+      { error: "Selecciona una tarjeta de destino diferente a la cuenta origen." },
+      { status: 400 }
+    );
+  }
+  if (type === "transfer" && !externalAccountId && (!toAccountId || toAccountId === accountId)) {
+    return NextResponse.json(
+      { error: "Selecciona una cuenta de destino diferente a la de origen o una cuenta externa." },
       { status: 400 }
     );
   }
@@ -192,17 +206,18 @@ export async function POST(req: Request) {
       const res = db
         .prepare(
           `INSERT INTO transactions (
-            type, amount_cents, account_id, to_account_id, category_id,
+            type, amount_cents, account_id, to_account_id, external_account_id, category_id,
             description, merchant, date, installments_total, installments_current,
             balance_delta_cents, msi_active,
             is_reimbursable, reimbursement_status, reimbursed_by, reimbursed_to_account_id, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           type,
           amountCents,
           accountId,
           toAccountId,
+          externalAccountId,
           categoryId,
           description,
           merchant,
@@ -271,10 +286,13 @@ export async function POST(req: Request) {
                 a.currency as account_currency, a.exchange_rate as account_exchange_rate,
                 a.card_image as account_card_image,
                 ta.name as to_account_name, ta.type as to_account_type,
+                ea.person_name as external_person_name, ea.bank_name as external_bank_name,
+                ea.ref_type as external_ref_type, ea.last3 as external_last3,
                 c.name as category_name, c.color as category_color
          FROM transactions t
          JOIN accounts a ON a.id = t.account_id
          LEFT JOIN accounts ta ON ta.id = t.to_account_id
+         LEFT JOIN external_accounts ea ON ea.id = t.external_account_id
          LEFT JOIN categories c ON c.id = t.category_id
          WHERE t.id = ?`
       )

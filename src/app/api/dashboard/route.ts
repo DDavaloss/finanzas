@@ -221,10 +221,13 @@ export async function GET(req: Request) {
               a.currency as account_currency, a.exchange_rate as account_exchange_rate,
               a.card_image as account_card_image,
               ta.name as to_account_name, ta.type as to_account_type,
+              ea.person_name as external_person_name, ea.bank_name as external_bank_name,
+              ea.ref_type as external_ref_type, ea.last3 as external_last3,
               c.name as category_name, c.color as category_color
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN accounts ta ON ta.id = t.to_account_id
+       LEFT JOIN external_accounts ea ON ea.id = t.external_account_id
        LEFT JOIN categories c ON c.id = t.category_id
        ORDER BY t.date DESC, t.id DESC
        LIMIT 12`

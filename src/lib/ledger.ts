@@ -57,9 +57,19 @@ export function applyTransactionBalance(
   }
 
   if (params.type === "transfer" || params.type === "card_payment") {
-    if (!params.toAccountId) {
-      throw new Error("Cuenta de destino requerida para transferencia o pago de tarjeta.");
+    if (params.type === "card_payment" && !params.toAccountId) {
+      throw new Error("Tarjeta de destino requerida para pago de tarjeta.");
     }
+
+    // Source account decreases (or if credit cash advance, increases debt)
+    const fromDelta = fromAcc.type === "credit" ? params.amountCents : -params.amountCents;
+    updateStmt.run(fromDelta * sign, fromAcc.id);
+
+    if (!params.toAccountId) {
+      // External transfer: only source account balance is updated
+      return;
+    }
+
     const toAcc = db
       .prepare("SELECT id, type, balance_cents, currency, exchange_rate FROM accounts WHERE id = ?")
       .get(params.toAccountId) as AccountRow | undefined;
@@ -67,10 +77,6 @@ export function applyTransactionBalance(
     if (!toAcc) {
       throw new Error("Cuenta de destino no encontrada.");
     }
-
-    // Source account decreases (or if credit cash advance, increases debt)
-    const fromDelta = fromAcc.type === "credit" ? params.amountCents : -params.amountCents;
-    updateStmt.run(fromDelta * sign, fromAcc.id);
 
     // Convert cross-currency transfers via MXN exchange rate
     let destAmountCents = params.amountCents;

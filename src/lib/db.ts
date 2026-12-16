@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 7;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -130,12 +130,22 @@ function initSchema(db: Database.Database) {
       is_default INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS external_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      person_name TEXT NOT NULL,
+      bank_name TEXT NOT NULL DEFAULT '',
+      ref_type TEXT NOT NULL DEFAULT 'clabe' CHECK (ref_type IN ('clabe', 'card')),
+      last3 TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer', 'card_payment')),
       amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
       to_account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
+      external_account_id INTEGER REFERENCES external_accounts(id) ON DELETE SET NULL,
       category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
       description TEXT NOT NULL,
       merchant TEXT NOT NULL DEFAULT '',
@@ -308,6 +318,20 @@ function runMigrations(db: Database.Database) {
   if (!hasTxCol("source")) {
     db.exec("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
   }
+  if (!hasTxCol("external_account_id")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN external_account_id INTEGER");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS external_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      person_name TEXT NOT NULL,
+      bank_name TEXT NOT NULL DEFAULT '',
+      ref_type TEXT NOT NULL DEFAULT 'clabe' CHECK (ref_type IN ('clabe', 'card')),
+      last3 TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS automation_tokens (

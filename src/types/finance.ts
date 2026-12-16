@@ -33,6 +33,14 @@ export interface Account {
   is_archived: number;
 }
 
+export interface ExternalAccount {
+  id: number;
+  person_name: string;
+  bank_name: string;
+  ref_type: "clabe" | "card";
+  last3: string;
+}
+
 export interface Category {
   id: number;
   name: string;
@@ -47,6 +55,7 @@ export interface Transaction {
   amount_cents: number;
   account_id: number;
   to_account_id: number | null;
+  external_account_id: number | null;
   category_id: number | null;
   description: string;
   merchant: string;
@@ -69,6 +78,10 @@ export interface Transaction {
   account_card_image: string;
   to_account_name: string | null;
   to_account_type: AccountType | null;
+  external_person_name?: string | null;
+  external_bank_name?: string | null;
+  external_ref_type?: "clabe" | "card" | null;
+  external_last3?: string | null;
   category_name: string | null;
   category_color: string | null;
 }

@@ -25,7 +25,7 @@ import {
   FileText,
 } from "lucide-react";
 import { AuthUser } from "@/lib/auth";
-import { Account, Category, DashboardData, Transaction, TxType } from "@/types/finance";
+import { Account, Category, DashboardData, ExternalAccount, Transaction, TxType } from "@/types/finance";
 import {
   formatDateEs,
   formatMoney,
@@ -59,6 +59,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [month, setMonth] = useState(getCurrentMonthPrefix());
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [externalAccounts, setExternalAccounts] = useState<ExternalAccount[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [search, setSearch] = useState("");
@@ -76,9 +77,10 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [collectingLoading, setCollectingLoading] = useState(false);
 
   const fetchAll = useCallback(async () => {
-    const [dashRes, accRes, catRes, txRes] = await Promise.all([
+    const [dashRes, accRes, extRes, catRes, txRes] = await Promise.all([
       fetch(`/api/dashboard?month=${encodeURIComponent(month)}`),
       fetch("/api/accounts"),
+      fetch("/api/external-accounts"),
       fetch("/api/categories"),
       fetch(
         `/api/transactions?month=${encodeURIComponent(month)}&type=${encodeURIComponent(
@@ -94,14 +96,15 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       return null;
     }
 
-    const [dashData, accData, catData, txData] = await Promise.all([
+    const [dashData, accData, extData, catData, txData] = await Promise.all([
       dashRes.json(),
       accRes.json(),
+      extRes.ok ? extRes.json() : Promise.resolve({ externalAccounts: [] }),
       catRes.json(),
       txRes.json(),
     ]);
 
-    return { dashData, accData, catData, txData };
+    return { dashData, accData, extData, catData, txData };
   }, [month, filterType, filterReimbursable, search]);
 
   const loadData = useCallback(async () => {
@@ -111,6 +114,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       if (!res) return;
       setDashboard(res.dashData);
       setAccounts(res.accData.accounts || []);
+      setExternalAccounts(res.extData.externalAccounts || []);
       setCategories(res.catData.categories || []);
       setTransactions(res.txData.transactions || []);
     } finally {
@@ -125,6 +129,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
         if (!active || !res) return;
         setDashboard(res.dashData);
         setAccounts(res.accData.accounts || []);
+        setExternalAccounts(res.extData.externalAccounts || []);
         setCategories(res.catData.categories || []);
         setTransactions(res.txData.transactions || []);
       })
@@ -1248,6 +1253,19 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                     </div>
                                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                       {formatDateEs(tx.date)} • {tx.account_name}
+                                      {tx.to_account_name
+                                        ? ` → ${tx.to_account_name}`
+                                        : tx.external_person_name
+                                        ? ` → ${tx.external_person_name}${
+                                            tx.external_bank_name
+                                              ? ` (${tx.external_bank_name}${
+                                                  tx.external_last3 ? ` •••${tx.external_last3}` : ""
+                                                })`
+                                              : tx.external_last3
+                                              ? ` (•••${tx.external_last3})`
+                                              : ""
+                                          }`
+                                        : ""}
                                       {tx.category_name ? ` • ${tx.category_name}` : ""}
                                     </p>
                                   </div>
@@ -1407,7 +1425,19 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                                   </div>
                                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                                     {formatDateEs(tx.date)} • {tx.account_name}
-                                    {tx.to_account_name ? ` → ${tx.to_account_name}` : ""}
+                                    {tx.to_account_name
+                                      ? ` → ${tx.to_account_name}`
+                                      : tx.external_person_name
+                                      ? ` → ${tx.external_person_name}${
+                                          tx.external_bank_name
+                                            ? ` (${tx.external_bank_name}${
+                                                tx.external_last3 ? ` •••${tx.external_last3}` : ""
+                                              })`
+                                            : tx.external_last3
+                                            ? ` (•••${tx.external_last3})`
+                                            : ""
+                                        }`
+                                      : ""}
                                     {tx.category_name ? ` • ${tx.category_name}` : ""}
                                     {tx.merchant ? ` • ${tx.merchant}` : ""}
                                   </p>
@@ -1486,6 +1516,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
               {tab === "accounts" && (
                 <AccountsTab
                   accounts={accounts}
+                  externalAccounts={externalAccounts}
                   totpEnabled={user.totpEnabled}
                   onRefresh={loadData}
                 />
@@ -1513,42 +1544,44 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800/80 pb-safe px-2 pt-1.5 flex items-center justify-around">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800/80 pb-safe px-1 pt-1.5 grid grid-cols-5 items-center">
         {navItems.slice(0, 2).map((item) => (
           <button
             key={item.key}
             onClick={() => setTab(item.key)}
-            className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[11px] font-medium ${
+            className={`w-full flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl text-[11px] font-medium ${
               tab === item.key
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-slate-500 dark:text-slate-400"
             }`}
           >
             {item.icon}
-            <span>{item.label}</span>
+            <span className="truncate max-w-full">{item.label}</span>
           </button>
         ))}
 
-        <button
-          onClick={() => openNewTx("expense")}
-          className="-mt-6 w-14 h-14 rounded-full bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/30 flex items-center justify-center"
-          aria-label="Nuevo movimiento"
-        >
-          <Plus className="w-7 h-7" />
-        </button>
+        <div className="flex justify-center">
+          <button
+            onClick={() => openNewTx("expense")}
+            className="-mt-6 w-14 h-14 rounded-full bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/30 flex items-center justify-center"
+            aria-label="Nuevo movimiento"
+          >
+            <Plus className="w-7 h-7" />
+          </button>
+        </div>
 
         {navItems.slice(2, 4).map((item) => (
           <button
             key={item.key}
             onClick={() => setTab(item.key)}
-            className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl text-[11px] font-medium ${
+            className={`w-full flex flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl text-[11px] font-medium ${
               tab === item.key || (item.key === "settings" && tab === "security")
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-slate-500 dark:text-slate-400"
             }`}
           >
             {item.icon}
-            <span>{item.label}</span>
+            <span className="truncate max-w-full">{item.label}</span>
           </button>
         ))}
       </nav>
@@ -1556,12 +1589,16 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       {showTxModal && (
         <TransactionModal
           accounts={accounts}
+          externalAccounts={externalAccounts}
           categories={categories}
           defaultType={defaultTxType}
           defaultToAccountId={defaultToAccountId}
           onClose={() => setShowTxModal(false)}
           onSaved={loadData}
           onCategoryCreated={(cat) => setCategories((prev) => [...prev, cat])}
+          onExternalAccountCreated={(ext) =>
+            setExternalAccounts((prev) => [...prev, ext])
+          }
         />
       )}
     </div>

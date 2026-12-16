@@ -2,19 +2,21 @@
 
 import { useState } from "react";
 import { X, Loader2, Plus, ArrowUpDown } from "lucide-react";
-import { Account, Category, TxType } from "@/types/finance";
+import { Account, Category, ExternalAccount, TxType } from "@/types/finance";
 import { formatMoney, getTodayIso } from "@/lib/format";
 import DatePickerEs from "./DatePickerEs";
 import AccountSelect from "./AccountSelect";
 
 interface TransactionModalProps {
   accounts: Account[];
+  externalAccounts?: ExternalAccount[];
   categories: Category[];
   defaultType?: TxType;
   defaultToAccountId?: string;
   onClose: () => void;
   onSaved: () => void;
   onCategoryCreated?: (cat: Category) => void;
+  onExternalAccountCreated?: (ext: ExternalAccount) => void;
 }
 
 type MsiDebtMode = "full" | "remaining" | "already_included";
@@ -81,18 +83,32 @@ function resolvePairForType(
 
 export default function TransactionModal({
   accounts,
+  externalAccounts = [],
   categories,
   defaultType = "expense",
   defaultToAccountId,
   onClose,
   onSaved,
   onCategoryCreated,
+  onExternalAccountCreated,
 }: TransactionModalProps) {
   const initialPair = resolvePairForType(accounts, defaultType, undefined, defaultToAccountId);
   const [type, setType] = useState<TxType>(defaultType);
+  const [transferMode, setTransferMode] = useState<"internal" | "external">("internal");
   const [amount, setAmount] = useState("");
   const [accountId, setAccountId] = useState<string>(initialPair.from);
   const [toAccountId, setToAccountId] = useState<string>(initialPair.to);
+  const [localExternalAccounts, setLocalExternalAccounts] =
+    useState<ExternalAccount[]>(externalAccounts);
+  const [externalAccountId, setExternalAccountId] = useState<string>(
+    externalAccounts[0] ? String(externalAccounts[0].id) : ""
+  );
+  const [showNewExt, setShowNewExt] = useState(externalAccounts.length === 0);
+  const [extPersonName, setExtPersonName] = useState("");
+  const [extBankName, setExtBankName] = useState("");
+  const [extRefType, setExtRefType] = useState<"clabe" | "card">("clabe");
+  const [extLast3, setExtLast3] = useState("");
+  const [creatingExt, setCreatingExt] = useState(false);
   const [categoryId, setCategoryId] = useState<string>("");
   const [localCategories, setLocalCategories] = useState<Category[]>(categories);
   const [showNewCat, setShowNewCat] = useState(false);
@@ -123,7 +139,8 @@ export default function TransactionModal({
   const selectedAccount = accounts.find((a) => String(a.id) === accountId);
   const nonCreditAccounts = accounts.filter((a) => a.type !== "credit");
   const creditAccounts = accounts.filter((a) => a.type === "credit");
-  const isTwoAccount = type === "transfer" || type === "card_payment";
+  const isTwoAccount =
+    type === "card_payment" || (type === "transfer" && transferMode === "internal");
 
   const fromOptions = (() => {
     if (type === "card_payment") {
@@ -225,6 +242,37 @@ export default function TransactionModal({
     }
   }
 
+  async function handleCreateExternalAccount() {
+    setCreatingExt(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/external-accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          personName: extPersonName,
+          bankName: extBankName,
+          refType: extRefType,
+          last3: extLast3,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "No se pudo guardar la cuenta externa.");
+      } else if (data.externalAccount) {
+        setLocalExternalAccounts((prev) => [...prev, data.externalAccount]);
+        setExternalAccountId(String(data.externalAccount.id));
+        setExtPersonName("");
+        setExtBankName("");
+        setExtLast3("");
+        setShowNewExt(false);
+        onExternalAccountCreated?.(data.externalAccount);
+      }
+    } finally {
+      setCreatingExt(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -232,9 +280,14 @@ export default function TransactionModal({
       setError("Selecciona cuentas de origen y destino distintas.");
       return;
     }
+    if (type === "transfer" && transferMode === "external" && !externalAccountId) {
+      setError("Selecciona o guarda una cuenta externa de destino.");
+      return;
+    }
     setLoading(true);
     try {
       const isMsi = type === "expense" && selectedAccount?.type === "credit" && totalMonths > 1;
+      const isExternalTransfer = type === "transfer" && transferMode === "external";
       const res = await fetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -243,9 +296,10 @@ export default function TransactionModal({
           amount,
           accountId: Number(accountId),
           toAccountId:
-            type === "transfer" || type === "card_payment"
+            type === "card_payment" || (type === "transfer" && transferMode === "internal")
               ? Number(toAccountId)
               : null,
+          externalAccountId: isExternalTransfer ? Number(externalAccountId) : null,
           categoryId:
             type === "expense" || type === "income"
               ? categoryId
@@ -401,7 +455,35 @@ export default function TransactionModal({
               />
             </div>
 
-            {(type === "transfer" || type === "card_payment") && (
+            {type === "transfer" && (
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setTransferMode("internal")}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    transferMode === "internal"
+                      ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  Entre mis cuentas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransferMode("external")}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    transferMode === "external"
+                      ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  A cuenta externa
+                </button>
+              </div>
+            )}
+
+            {(type === "card_payment" ||
+              (type === "transfer" && transferMode === "internal")) && (
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs text-slate-500 dark:text-slate-400">
@@ -427,6 +509,90 @@ export default function TransactionModal({
                       : "Seleccionar cuenta destino..."
                   }
                 />
+              </div>
+            )}
+
+            {type === "transfer" && transferMode === "external" && (
+              <div className="space-y-2.5 p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-sky-900 dark:text-sky-200">
+                    Cuenta externa destino
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewExt(!showNewExt)}
+                    className="text-xs text-sky-700 dark:text-sky-300 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />{" "}
+                    {showNewExt ? "Cerrar formulario" : "Nueva cuenta externa"}
+                  </button>
+                </div>
+
+                {localExternalAccounts.length > 0 && (
+                  <select
+                    value={externalAccountId}
+                    onChange={(e) => setExternalAccountId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-sm text-slate-900 dark:text-white"
+                  >
+                    <option value="">Selecciona destinatario...</option>
+                    {localExternalAccounts.map((ext) => (
+                      <option key={ext.id} value={ext.id}>
+                        {ext.person_name} — {ext.bank_name} (
+                        {ext.ref_type === "card" ? "Tarjeta" : "CLABE"} •••{ext.last3})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {showNewExt && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={extPersonName}
+                        onChange={(e) => setExtPersonName(e.target.value)}
+                        placeholder="Nombre de la persona"
+                        maxLength={80}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        value={extBankName}
+                        onChange={(e) => setExtBankName(e.target.value)}
+                        placeholder="Banco (ej. Banamex, BBVA)"
+                        maxLength={60}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-12 gap-2">
+                      <select
+                        value={extRefType}
+                        onChange={(e) => setExtRefType(e.target.value as "clabe" | "card")}
+                        className="col-span-5 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="clabe">CLABE</option>
+                        <option value="card">Tarjeta</option>
+                      </select>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={3}
+                        value={extLast3}
+                        onChange={(e) => setExtLast3(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                        placeholder="Últimos 3 dígitos"
+                        className="col-span-4 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCreateExternalAccount}
+                        disabled={creatingExt}
+                        className="col-span-3 px-2.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {creatingExt ? "..." : "Guardar"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
