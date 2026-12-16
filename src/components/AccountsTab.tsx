@@ -40,6 +40,7 @@ import {
 import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
+  getBankCycleRule,
   getNextCardCycleInfo,
   getStatementReminderInfo,
   suggestPaymentFromCutoff,
@@ -229,9 +230,10 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
     editingId !== null && originalClabe !== "" && unlockClabeEdit && clabe !== originalClabe;
 
   const cutoffNum = Number(cutoffDay);
+  const bankCycleRule = getBankCycleRule(institution, name);
   const paymentSuggestion =
     type === "credit" && cutoffNum >= 1 && cutoffNum <= 31
-      ? suggestPaymentFromCutoff(cutoffNum)
+      ? suggestPaymentFromCutoff(cutoffNum, institution, name)
       : null;
   const statementBankSuggestion = suggestStatementDelayDays(institution, name);
 
@@ -765,7 +767,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                 : null;
             const mxnEquivCents = Math.round(acc.balance_cents * (acc.exchange_rate || 1));
             const cycleInfo = isCredit
-              ? getNextCardCycleInfo(acc.cutoff_day, acc.payment_day)
+              ? getNextCardCycleInfo(acc.cutoff_day, acc.payment_day, acc.institution, acc.name)
               : null;
             const statementInfo = isCredit
               ? getStatementReminderInfo(
@@ -1171,7 +1173,11 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               Próximo corte:{" "}
                               <strong>{formatShortDateEs(cycleInfo.cutoffDate)}</strong> (en{" "}
                               {cycleInfo.daysToCutoff}d)
-                              {cycleInfo.cutoffShifted ? " • recorrido a hábil" : ""}
+                              {cycleInfo.cutoffShiftDirection === "earlier"
+                                ? " • adelantado a hábil anterior"
+                                : cycleInfo.cutoffShiftDirection === "later"
+                                ? " • recorrido a hábil siguiente"
+                                : ""}
                             </p>
                           )}
                           {cycleInfo.paymentDate && (
@@ -1179,7 +1185,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                               Pago límite:{" "}
                               <strong>{formatShortDateEs(cycleInfo.paymentDate)}</strong> (en{" "}
                               {cycleInfo.daysToPayment}d)
-                              {cycleInfo.paymentShifted ? " • recorrido a hábil" : ""}
+                              {cycleInfo.paymentShifted ? " • recorrido a hábil siguiente" : ""}
                             </p>
                           )}
                           {statementInfo && (
@@ -1721,6 +1727,17 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
 
               {type === "credit" && (
                 <div className="space-y-3">
+                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+                    <p className="font-semibold text-slate-800 dark:text-slate-100">
+                      Pon el día exacto de corte de tu tarjeta
+                    </p>
+                    <p>
+                      Regla detectada (<strong>{bankCycleRule.bankLabel}</strong>):{" "}
+                      {bankCycleRule.summary} Por regla general CONDUSEF, si la fecha límite de
+                      pago cae en fin de semana o festivo bancario, pasa al siguiente día hábil.
+                    </p>
+                  </div>
+
                   <div className="grid grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
@@ -1738,7 +1755,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                        Día corte
+                        Día exacto corte
                       </label>
                       <input
                         type="number"
@@ -1750,7 +1767,7 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                           setCutoffDay(val);
                           const num = Number(val);
                           if (num >= 1 && num <= 31 && !paymentDayManual) {
-                            const sug = suggestPaymentFromCutoff(num);
+                            const sug = suggestPaymentFromCutoff(num, institution, name);
                             setPaymentDay(String(sug.paymentDay));
                           }
                         }}
@@ -1780,11 +1797,16 @@ export default function AccountsTab({ accounts, totpEnabled, onRefresh }: Accoun
                   {paymentSuggestion && (
                     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 text-[11px] text-sky-800 dark:text-sky-200">
                       <span>
-                        Sugerencia (+20 días naturales):{" "}
+                        Sugerencia {paymentSuggestion.rule.bankLabel} (+20 días naturales):{" "}
                         <strong>día {paymentSuggestion.paymentDay}</strong> (
                         {formatShortDateEs(paymentSuggestion.paymentDate)})
-                        {paymentSuggestion.cutoffShifted || paymentSuggestion.paymentShifted
-                          ? " • ajustado por día inhábil"
+                        {paymentSuggestion.cutoffShiftDirection === "earlier"
+                          ? " • corte adelantado a hábil anterior"
+                          : paymentSuggestion.cutoffShiftDirection === "later"
+                          ? " • corte recorrido a hábil siguiente"
+                          : ""}
+                        {paymentSuggestion.paymentShifted
+                          ? " • pago recorrido a hábil siguiente"
                           : ""}
                       </span>
                       {paymentDay !== String(paymentSuggestion.paymentDay) && (

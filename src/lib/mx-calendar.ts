@@ -103,6 +103,128 @@ export function nextBankingBusinessDay(date: Date): { date: Date; shifted: boole
   return { date: d, shifted: d.getTime() !== start.getTime() };
 }
 
+export function previousBankingBusinessDay(date: Date): { date: Date; shifted: boolean } {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const d = new Date(start.getTime());
+  while (!isBankingBusinessDay(d)) {
+    d.setDate(d.getDate() - 1);
+  }
+  return { date: d, shifted: d.getTime() !== start.getTime() };
+}
+
+export type CutoffNonBusinessRule = "previous" | "fixed" | "next";
+export type PaymentAnchor = "base_cutoff" | "effective_cutoff";
+
+export interface BankCycleRule {
+  bankLabel: string;
+  cutoffRule: CutoffNonBusinessRule;
+  paymentAnchor: PaymentAnchor;
+  paymentDays: number;
+  summary: string;
+}
+
+const BANK_CYCLE_RULES: Array<{ pattern: RegExp; rule: BankCycleRule }> = [
+  {
+    pattern: /\b(banamex|citibanamex|costco)\b/i,
+    rule: {
+      bankLabel: "Banamex (Costco)",
+      cutoffRule: "previous",
+      paymentAnchor: "base_cutoff",
+      paymentDays: 20,
+      summary:
+        "Corte inhábil se adelanta al día hábil anterior (viernes); el pago (+20 días naturales) se calcula fijo sobre el día de corte base y pasa al siguiente hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\bbanorte\b/i,
+    rule: {
+      bankLabel: "Banorte",
+      cutoffRule: "previous",
+      paymentAnchor: "effective_cutoff",
+      paymentDays: 20,
+      summary:
+        "Corte inhábil se adelanta al día hábil anterior; el pago (+20 días naturales) cuenta desde la fecha real de corte y pasa al siguiente hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\b(openbank|open)\b/i,
+    rule: {
+      bankLabel: "Openbank",
+      cutoffRule: "next",
+      paymentAnchor: "effective_cutoff",
+      paymentDays: 20,
+      summary:
+        "Corte inhábil puede recorrerse al siguiente día hábil; el pago (+20 días naturales) cuenta desde la fecha real de corte y pasa al siguiente hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\bsantander\b/i,
+    rule: {
+      bankLabel: "Santander",
+      cutoffRule: "fixed",
+      paymentAnchor: "base_cutoff",
+      paymentDays: 20,
+      summary:
+        "Día de corte fijo (incluso en sábado o domingo); el pago (+20 días naturales) pasa al siguiente día hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\bbbva\b/i,
+    rule: {
+      bankLabel: "BBVA",
+      cutoffRule: "fixed",
+      paymentAnchor: "base_cutoff",
+      paymentDays: 20,
+      summary:
+        "Día de corte fijo cada mes; el pago (+20 días naturales) pasa al siguiente día hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\bhsbc\b/i,
+    rule: {
+      bankLabel: "HSBC",
+      cutoffRule: "fixed",
+      paymentAnchor: "base_cutoff",
+      paymentDays: 20,
+      summary:
+        "Día de corte fijo cada mes; el pago (+20 días naturales) pasa al siguiente día hábil si cae en inhábil.",
+    },
+  },
+  {
+    pattern: /\bscotiabank\b/i,
+    rule: {
+      bankLabel: "Scotiabank",
+      cutoffRule: "fixed",
+      paymentAnchor: "base_cutoff",
+      paymentDays: 20,
+      summary:
+        "Día de corte fijo cada mes; el pago (+20 días naturales) pasa al siguiente día hábil si cae en inhábil.",
+    },
+  },
+];
+
+const DEFAULT_BANK_CYCLE_RULE: BankCycleRule = {
+  bankLabel: "Regla estándar CONDUSEF",
+  cutoffRule: "fixed",
+  paymentAnchor: "base_cutoff",
+  paymentDays: 20,
+  summary:
+    "Día de corte fijo y pago a +20 días naturales; si la fecha límite de pago cae en fin de semana o día inhábil bancario, pasa al siguiente día hábil.",
+};
+
+export function getBankCycleRule(institution = "", accountName = ""): BankCycleRule {
+  const sources = [institution.trim(), accountName.trim()];
+  for (const text of sources) {
+    if (!text) continue;
+    for (const entry of BANK_CYCLE_RULES) {
+      if (entry.pattern.test(text)) {
+        return entry.rule;
+      }
+    }
+  }
+  return DEFAULT_BANK_CYCLE_RULE;
+}
+
 export function addBankingBusinessDays(
   startDate: Date,
   businessDays: number
@@ -174,21 +296,73 @@ function getEffectiveDayForMonth(year: number, monthIndex0: number, dayOfMonth: 
   return nextBankingBusinessDay(new Date(year, monthIndex0, clamped));
 }
 
-export function suggestPaymentFromCutoff(cutoffDay: number, now = new Date()) {
-  const effectiveCutoff = getEffectiveDayForMonth(now.getFullYear(), now.getMonth(), cutoffDay);
+function computeCycleForMonth(
+  year: number,
+  monthIndex0: number,
+  cutoffDay: number,
+  rule: BankCycleRule
+) {
+  const daysInMonth = new Date(year, monthIndex0 + 1, 0).getDate();
+  const clamped = Math.min(Math.max(1, cutoffDay), daysInMonth);
+  const baseCutoffDate = new Date(year, monthIndex0, clamped);
+
+  let cutoffDate = baseCutoffDate;
+  let cutoffShifted = false;
+  let cutoffShiftDirection: "earlier" | "later" | null = null;
+
+  if (rule.cutoffRule === "previous") {
+    const res = previousBankingBusinessDay(baseCutoffDate);
+    cutoffDate = res.date;
+    cutoffShifted = res.shifted;
+    if (res.shifted) cutoffShiftDirection = "earlier";
+  } else if (rule.cutoffRule === "next") {
+    const res = nextBankingBusinessDay(baseCutoffDate);
+    cutoffDate = res.date;
+    cutoffShifted = res.shifted;
+    if (res.shifted) cutoffShiftDirection = "later";
+  }
+
+  const anchorDate =
+    rule.paymentAnchor === "effective_cutoff" ? cutoffDate : baseCutoffDate;
   const rawPay = new Date(
-    effectiveCutoff.date.getFullYear(),
-    effectiveCutoff.date.getMonth(),
-    effectiveCutoff.date.getDate() + 20
+    anchorDate.getFullYear(),
+    anchorDate.getMonth(),
+    anchorDate.getDate() + rule.paymentDays
   );
   const effectivePay = nextBankingBusinessDay(rawPay);
 
   return {
-    paymentDay: effectivePay.date.getDate(),
-    cutoffDate: effectiveCutoff.date,
+    baseCutoffDate,
+    cutoffDate,
+    cutoffShifted,
+    cutoffShiftDirection,
     paymentDate: effectivePay.date,
-    cutoffShifted: effectiveCutoff.shifted,
     paymentShifted: effectivePay.shifted,
+  };
+}
+
+export function suggestPaymentFromCutoff(
+  cutoffDay: number,
+  institution = "",
+  accountName = "",
+  now = new Date()
+) {
+  const rule = getBankCycleRule(institution, accountName);
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const thisCycle = computeCycleForMonth(now.getFullYear(), now.getMonth(), cutoffDay, rule);
+  const activeCycle =
+    thisCycle.paymentDate >= todayMidnight
+      ? thisCycle
+      : computeCycleForMonth(now.getFullYear(), now.getMonth() + 1, cutoffDay, rule);
+
+  return {
+    paymentDay: activeCycle.paymentDate.getDate(),
+    cutoffDate: activeCycle.cutoffDate,
+    paymentDate: activeCycle.paymentDate,
+    cutoffShifted: activeCycle.cutoffShifted,
+    cutoffShiftDirection: activeCycle.cutoffShiftDirection,
+    paymentShifted: activeCycle.paymentShifted,
+    rule,
   };
 }
 
@@ -208,46 +382,74 @@ function getNextEffectiveDate(dayOfMonth: number, todayMidnight: Date) {
   );
 }
 
-function getPreviousEffectiveDate(dayOfMonth: number, todayMidnight: Date) {
-  const thisMonth = getEffectiveDayForMonth(
-    todayMidnight.getFullYear(),
-    todayMidnight.getMonth(),
-    dayOfMonth
-  );
-  if (thisMonth.date <= todayMidnight) {
-    return thisMonth;
-  }
-  return getEffectiveDayForMonth(
-    todayMidnight.getFullYear(),
-    todayMidnight.getMonth() - 1,
-    dayOfMonth
-  );
-}
-
 export function getNextCardCycleInfo(
   cutoffDay: number | null,
   paymentDay: number | null,
+  institution = "",
+  accountName = "",
   now = new Date()
 ) {
   const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const msPerDay = 1000 * 60 * 60 * 24;
+  const rule = getBankCycleRule(institution, accountName);
 
-  const cutoffNext = cutoffDay ? getNextEffectiveDate(cutoffDay, todayMidnight) : null;
-  const daysToCutoff = cutoffNext
-    ? Math.round((cutoffNext.date.getTime() - todayMidnight.getTime()) / msPerDay)
+  const cycles = cutoffDay
+    ? [-1, 0, 1, 2].map((offset) =>
+        computeCycleForMonth(
+          todayMidnight.getFullYear(),
+          todayMidnight.getMonth() + offset,
+          cutoffDay,
+          rule
+        )
+      )
+    : [];
+
+  const nextCutoffCycle = cycles.find((c) => c.cutoffDate >= todayMidnight) || null;
+  const prevCutoffCycle =
+    [...cycles].reverse().find((c) => c.cutoffDate <= todayMidnight) || null;
+  const nextRulePayCycle = cycles.find((c) => c.paymentDate >= todayMidnight) || null;
+
+  const daysToCutoff = nextCutoffCycle
+    ? Math.round((nextCutoffCycle.cutoffDate.getTime() - todayMidnight.getTime()) / msPerDay)
     : null;
 
-  const paymentNext = paymentDay ? getNextEffectiveDate(paymentDay, todayMidnight) : null;
-  const daysToPayment = paymentNext
-    ? Math.round((paymentNext.date.getTime() - todayMidnight.getTime()) / msPerDay)
+  let paymentDate: Date | null = null;
+  let paymentShifted = false;
+
+  if (nextRulePayCycle) {
+    if (!paymentDay) {
+      paymentDate = nextRulePayCycle.paymentDate;
+      paymentShifted = nextRulePayCycle.paymentShifted;
+    } else {
+      const ruleDay = nextRulePayCycle.paymentDate.getDate();
+      const diffMod = Math.min(
+        Math.abs(paymentDay - ruleDay),
+        31 - Math.abs(paymentDay - ruleDay)
+      );
+      if (diffMod <= 5) {
+        paymentDate = nextRulePayCycle.paymentDate;
+        paymentShifted = nextRulePayCycle.paymentShifted;
+      } else {
+        const manualNext = getNextEffectiveDate(paymentDay, todayMidnight);
+        paymentDate = manualNext.date;
+        paymentShifted = manualNext.shifted;
+      }
+    }
+  } else if (paymentDay) {
+    const manualNext = getNextEffectiveDate(paymentDay, todayMidnight);
+    paymentDate = manualNext.date;
+    paymentShifted = manualNext.shifted;
+  }
+
+  const daysToPayment = paymentDate
+    ? Math.round((paymentDate.getTime() - todayMidnight.getTime()) / msPerDay)
     : null;
 
   let purchaseTip: { tone: "ideal" | "wait" | "info"; text: string } | null = null;
-  if (cutoffDay && cutoffNext && daysToCutoff !== null) {
-    const prevCutoff = getPreviousEffectiveDate(cutoffDay, todayMidnight);
-    const daysSinceLastCutoff = Math.round(
-      (todayMidnight.getTime() - prevCutoff.date.getTime()) / msPerDay
-    );
+  if (cutoffDay && nextCutoffCycle && daysToCutoff !== null) {
+    const daysSinceLastCutoff = prevCutoffCycle
+      ? Math.round((todayMidnight.getTime() - prevCutoffCycle.cutoffDate.getTime()) / msPerDay)
+      : 99;
 
     if (daysSinceLastCutoff >= 1 && daysSinceLastCutoff <= 5) {
       purchaseTip = {
@@ -259,7 +461,7 @@ export function getNextCardCycleInfo(
         tone: "wait",
         text: `Tu tarjeta corta ${
           daysToCutoff === 0 ? "hoy" : `en ${daysToCutoff} días`
-        } (${formatShortDateEs(cutoffNext.date)}). Si planeas una compra grande, espérate al día siguiente del corte para tener casi 50 días para pagarla.`,
+        } (${formatShortDateEs(nextCutoffCycle.cutoffDate)}). Si planeas una compra grande, espérate al día siguiente del corte para tener casi 50 días para pagarla.`,
       };
     } else {
       purchaseTip = {
@@ -270,13 +472,15 @@ export function getNextCardCycleInfo(
   }
 
   return {
-    cutoffDate: cutoffNext?.date ?? null,
+    cutoffDate: nextCutoffCycle?.cutoffDate ?? null,
     daysToCutoff,
-    cutoffShifted: cutoffNext?.shifted ?? false,
-    paymentDate: paymentNext?.date ?? null,
+    cutoffShifted: nextCutoffCycle?.cutoffShifted ?? false,
+    cutoffShiftDirection: nextCutoffCycle?.cutoffShiftDirection ?? null,
+    paymentDate,
     daysToPayment,
-    paymentShifted: paymentNext?.shifted ?? false,
+    paymentShifted,
     purchaseTip,
+    rule,
   };
 }
 
@@ -312,8 +516,19 @@ export function getStatementReminderInfo(
       ? Math.min(15, Math.floor(customDelayDays))
       : suggestion.days;
 
-  const lastCutoff = getPreviousEffectiveDate(cutoffDay, todayMidnight);
-  const ready = addBankingBusinessDays(lastCutoff.date, delayBusinessDays);
+  const bankRule = getBankCycleRule(institution, accountName);
+  const lastCutoffCandidates = [-1, 0, 1].map((offset) =>
+    computeCycleForMonth(
+      todayMidnight.getFullYear(),
+      todayMidnight.getMonth() + offset,
+      cutoffDay,
+      bankRule
+    )
+  );
+  const lastCutoffCycle =
+    [...lastCutoffCandidates].reverse().find((c) => c.cutoffDate <= todayMidnight) ||
+    lastCutoffCandidates[0];
+  const ready = addBankingBusinessDays(lastCutoffCycle.cutoffDate, delayBusinessDays);
   const daysSinceReady = Math.round(
     (todayMidnight.getTime() - ready.date.getTime()) / msPerDay
   );
@@ -322,11 +537,11 @@ export function getStatementReminderInfo(
   const isDue = daysSinceReady >= 0 && daysSinceReady <= 14;
 
   return {
-    cycleKey: toLocalIso(lastCutoff.date),
-    cutoffDate: lastCutoff.date,
-    cutoffShifted: lastCutoff.shifted,
+    cycleKey: toLocalIso(lastCutoffCycle.cutoffDate),
+    cutoffDate: lastCutoffCycle.cutoffDate,
+    cutoffShifted: lastCutoffCycle.cutoffShifted,
     readyDate: ready.date,
-    adjustedForNonBusinessDays: lastCutoff.shifted || ready.skippedNonBusinessDays,
+    adjustedForNonBusinessDays: lastCutoffCycle.cutoffShifted || ready.skippedNonBusinessDays,
     delayBusinessDays,
     suggestedDays: suggestion.days,
     bankLabel: suggestion.bankLabel,

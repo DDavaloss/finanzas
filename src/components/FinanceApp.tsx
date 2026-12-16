@@ -231,14 +231,18 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const creditCards = accounts
     .filter((a) => a.type === "credit")
     .sort((a, b) => {
-      const da = getNextCardCycleInfo(a.cutoff_day, a.payment_day).daysToPayment ?? 999;
-      const db = getNextCardCycleInfo(b.cutoff_day, b.payment_day).daysToPayment ?? 999;
+      const da =
+        getNextCardCycleInfo(a.cutoff_day, a.payment_day, a.institution, a.name).daysToPayment ??
+        999;
+      const db =
+        getNextCardCycleInfo(b.cutoff_day, b.payment_day, b.institution, b.name).daysToPayment ??
+        999;
       return da - db;
     });
   const urgentCreditCards = creditCards
     .map((card) => ({
       card,
-      cycle: getNextCardCycleInfo(card.cutoff_day, card.payment_day),
+      cycle: getNextCardCycleInfo(card.cutoff_day, card.payment_day, card.institution, card.name),
     }))
     .filter(
       ({ card, cycle }) =>
@@ -814,7 +818,12 @@ export default function FinanceApp({ user }: FinanceAppProps) {
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {creditCards.map((card) => {
-                          const cycle = getNextCardCycleInfo(card.cutoff_day, card.payment_day);
+                          const cycle = getNextCardCycleInfo(
+                            card.cutoff_day,
+                            card.payment_day,
+                            card.institution,
+                            card.name
+                          );
                           const daysToPay = cycle.daysToPayment;
                           const daysToCut = cycle.daysToCutoff;
                           const isAnnualDueSoon =
