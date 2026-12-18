@@ -42,6 +42,8 @@ export async function PATCH(
     statementCheckedCycle?: string;
     annualRate?: number;
     exchangeRate?: number;
+    acquiredDate?: string;
+    purchaseExchangeRate?: number;
     annualFee?: number;
     annualFeeMonth?: number | null;
     minBalance?: number;
@@ -183,6 +185,28 @@ export async function PATCH(
       : body.exchangeRate !== undefined && Number(body.exchangeRate) > 0
       ? Number(body.exchangeRate)
       : (existing.exchange_rate as number);
+  const acquiredDate =
+    currency === "MXN"
+      ? ""
+      : body.acquiredDate !== undefined
+      ? /^\d{4}-\d{2}-\d{2}$/.test(body.acquiredDate.trim())
+        ? body.acquiredDate.trim()
+        : ""
+      : String(existing.acquired_date || "");
+  const purchaseExchangeRate =
+    currency === "MXN"
+      ? 0
+      : body.purchaseExchangeRate !== undefined
+      ? Number(body.purchaseExchangeRate) > 0
+        ? Number(body.purchaseExchangeRate)
+        : 0
+      : Number(existing.purchase_exchange_rate || 0);
+  const fxUpdatedAt =
+    currency === "MXN"
+      ? ""
+      : body.exchangeRate !== undefined && Number(body.exchangeRate) !== Number(existing.exchange_rate)
+      ? new Date().toISOString()
+      : String(existing.fx_updated_at || "");
   const annualFeeCents =
     type !== "credit"
       ? 0
@@ -241,7 +265,7 @@ export async function PATCH(
       `UPDATE accounts
        SET name = ?, type = ?, institution = ?, last4 = ?, currency = ?, balance_cents = ?, credit_limit_cents = ?,
            cutoff_day = ?, payment_day = ?, statement_ready_days = ?, statement_checked_cycle = ?,
-           annual_rate = ?, exchange_rate = ?,
+           annual_rate = ?, exchange_rate = ?, acquired_date = ?, purchase_exchange_rate = ?, fx_updated_at = ?,
            annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
            clabe = ?, account_number = ?, client_number = ?, bank_username = ?, branch_office = ?, card_image = ?,
            color = ?, is_archived = ?
@@ -260,6 +284,9 @@ export async function PATCH(
       statementCheckedCycle,
       annualRate,
       exchangeRate,
+      acquiredDate,
+      purchaseExchangeRate,
+      fxUpdatedAt,
       annualFeeCents,
       annualFeeMonth,
       minBalanceCents,

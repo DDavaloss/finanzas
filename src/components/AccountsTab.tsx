@@ -33,10 +33,13 @@ import { Account, AccountRole, AccountType, ExternalAccount } from "@/types/fina
 import {
   calculateYieldCents,
   formatClabe,
+  formatDateEs,
   formatMoney,
   maskSensitiveText,
   MONTH_NAMES_ES,
 } from "@/lib/format";
+import { computeFxPerformance } from "@/lib/fx";
+import DatePickerEs from "./DatePickerEs";
 import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
@@ -167,6 +170,9 @@ export default function AccountsTab({
   const [currencyChoice, setCurrencyChoice] = useState("MXN");
   const [customCurrency, setCustomCurrency] = useState("");
   const [exchangeRate, setExchangeRate] = useState("1");
+  const [acquiredDate, setAcquiredDate] = useState("");
+  const [purchaseExchangeRate, setPurchaseExchangeRate] = useState("");
+  const [histFxLoading, setHistFxLoading] = useState(false);
   const [annualRate, setAnnualRate] = useState("");
   const [minBalance, setMinBalance] = useState("");
   const [balance, setBalance] = useState("");
@@ -279,6 +285,8 @@ export default function AccountsTab({
     setCurrencyChoice("MXN");
     setCustomCurrency("");
     setExchangeRate("1");
+    setAcquiredDate("");
+    setPurchaseExchangeRate("");
     setAnnualRate("");
     setMinBalance("");
     setBalance("");
@@ -321,6 +329,10 @@ export default function AccountsTab({
       setCustomCurrency(acc.currency);
     }
     setExchangeRate(String(acc.exchange_rate || 1));
+    setAcquiredDate(acc.acquired_date || "");
+    setPurchaseExchangeRate(
+      acc.purchase_exchange_rate > 0 ? String(acc.purchase_exchange_rate) : ""
+    );
     setAnnualRate(acc.annual_rate > 0 ? String(acc.annual_rate) : "");
     setMinBalance(acc.min_balance_cents > 0 ? (acc.min_balance_cents / 100).toFixed(2) : "");
     setBalance((acc.balance_cents / 100).toFixed(2));
@@ -386,6 +398,31 @@ export default function AccountsTab({
     }
   }
 
+  async function fetchHistoricalFxRate() {
+    if (effectiveCurrency === "MXN") {
+      setPurchaseExchangeRate("1");
+      return;
+    }
+    setHistFxLoading(true);
+    setError(null);
+    try {
+      const qs = acquiredDate
+        ? `?currency=${encodeURIComponent(effectiveCurrency)}&date=${encodeURIComponent(acquiredDate)}`
+        : `?currency=${encodeURIComponent(effectiveCurrency)}`;
+      const res = await fetch(`/api/fx${qs}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "No se pudo consultar el tipo de cambio de esa fecha.");
+      } else {
+        setPurchaseExchangeRate(String(data.rateToMxn));
+      }
+    } catch {
+      setError("Error consultando tipo de cambio histórico.");
+    } finally {
+      setHistFxLoading(false);
+    }
+  }
+
   async function handleCardImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -436,6 +473,9 @@ export default function AccountsTab({
         last4,
         currency: effectiveCurrency,
         exchangeRate: effectiveCurrency === "MXN" ? 1 : Number(exchangeRate) || 1,
+        acquiredDate: effectiveCurrency === "MXN" ? "" : acquiredDate,
+        purchaseExchangeRate:
+          effectiveCurrency === "MXN" ? 0 : Number(purchaseExchangeRate) || 0,
         annualRate:
           type === "savings" || type === "investment" || type === "debit"
             ? Number(annualRate) || 0
@@ -935,10 +975,57 @@ export default function AccountsTab({
                     </p>
 
                     {acc.currency !== "MXN" && (
-                      <p className="text-xs text-sky-600 dark:text-sky-400/90 mt-1 font-mono">
-                        ≈ {formatMoney(mxnEquivCents, "MXN", privacyMode, privacyDigits)} MXN (TC:{" "}
-                        {acc.exchange_rate})
-                      </p>
+                      <div className="mt-1.5 space-y-1.5">
+                        <p className="text-xs text-sky-600 dark:text-sky-400/90 font-mono">
+                          ≈ {formatMoney(mxnEquivCents, "MXN", privacyMode, privacyDigits)} MXN (TC
+                          hoy: {acc.exchange_rate})
+                        </p>
+                        {acc.purchase_exchange_rate > 0 && (() => {
+                          const fxPerf = computeFxPerformance(acc);
+                          const isUp = fxPerf.pnlMxnCents >= 0;
+                          return (
+                            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1 text-[11px]">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  Compra{acc.acquired_date ? ` (${formatDateEs(acc.acquired_date)})` : ""}:{" "}
+                                  <strong className="font-mono text-slate-700 dark:text-slate-200">
+                                    ${acc.purchase_exchange_rate.toFixed(2)}
+                                  </strong>
+                                </span>
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    isUp
+                                      ? "text-emerald-600 dark:text-emerald-400"
+                                      : "text-rose-600 dark:text-rose-400"
+                                  }`}
+                                >
+                                  {isUp ? "+" : ""}
+                                  {formatMoney(fxPerf.pnlMxnCents, "MXN", privacyMode, privacyDigits)} (
+                                  {isUp ? "+" : ""}
+                                  {fxPerf.pnlPct.toFixed(2)}%)
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {fxPerf.diffPerUnit >= 0 ? "+" : ""}
+                                  ${fxPerf.diffPerUnit.toFixed(2)} MXN por {acc.currency}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    fxPerf.signal === "sell"
+                                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                      : fxPerf.signal === "buy_dip"
+                                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                      : "bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {fxPerf.signalLabel}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
                     )}
                   </div>
 
@@ -1508,32 +1595,74 @@ export default function AccountsTab({
               )}
 
               {effectiveCurrency !== "MXN" && (
-                <div className="p-3.5 rounded-2xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 space-y-2">
-                  <label className="block text-xs text-sky-700 dark:text-sky-300 font-medium">
-                    Tipo de cambio a MXN (1 {effectiveCurrency} = ? MXN)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      step="0.0001"
-                      min="0.0001"
-                      inputMode="decimal"
-                      required
-                      value={exchangeRate}
-                      onChange={(e) => setExchangeRate(e.target.value)}
-                      placeholder="20.15"
-                      className="flex-1 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={fetchFxRate}
-                      disabled={fxLoading}
-                      className="px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${fxLoading ? "animate-spin" : ""}`} />
-                      Obtener TC
-                    </button>
+                <div className="p-3.5 rounded-2xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 space-y-3">
+                  <div>
+                    <label className="block text-xs text-sky-700 dark:text-sky-300 font-medium mb-1">
+                      Tipo de cambio actual a MXN (1 {effectiveCurrency} = ? MXN)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        step="0.0001"
+                        min="0.0001"
+                        inputMode="decimal"
+                        required
+                        value={exchangeRate}
+                        onChange={(e) => setExchangeRate(e.target.value)}
+                        placeholder="20.15"
+                        className="flex-1 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={fetchFxRate}
+                        disabled={fxLoading}
+                        className="px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${fxLoading ? "animate-spin" : ""}`} />
+                        Consultar hoy
+                      </button>
+                    </div>
                   </div>
+
+                  <div className="pt-2 border-t border-sky-200/70 dark:border-sky-500/20 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-sky-700 dark:text-sky-300 mb-1">
+                        Fecha en que los obtuviste / compraste
+                      </label>
+                      <DatePickerEs
+                        value={acquiredDate}
+                        onChange={setAcquiredDate}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-sky-700 dark:text-sky-300 mb-1">
+                        TC de ese día (MXN) para medir ganancia/pérdida
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min="0"
+                          inputMode="decimal"
+                          value={purchaseExchangeRate}
+                          onChange={(e) => setPurchaseExchangeRate(e.target.value)}
+                          placeholder="Ej. 20.50"
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={fetchHistoricalFxRate}
+                          disabled={histFxLoading}
+                          title="Buscar tipo de cambio de la fecha seleccionada"
+                          className="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-500/30 text-sky-700 dark:text-sky-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${histFxLoading ? "animate-spin" : ""}`} />
+                          {acquiredDate ? "De fecha" : "Hoy"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   {previewBalanceCents > 0 && (
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       Equivalente aproximado:{" "}

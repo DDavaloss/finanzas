@@ -44,6 +44,8 @@ export async function POST(req: Request) {
     statementReadyDays?: number | null;
     annualRate?: string | number;
     exchangeRate?: string | number;
+    acquiredDate?: string;
+    purchaseExchangeRate?: string | number;
     annualFee?: string | number;
     annualFeeMonth?: number | null;
     minBalance?: string | number;
@@ -147,6 +149,19 @@ export async function POST(req: Request) {
       : 0;
   const accountRole =
     body.accountRole && VALID_ROLES.has(body.accountRole) ? body.accountRole : "general";
+  const acquiredDate =
+    currency === "MXN"
+      ? ""
+      : body.acquiredDate && /^\d{4}-\d{2}-\d{2}$/.test(body.acquiredDate.trim())
+      ? body.acquiredDate.trim()
+      : "";
+  const purchaseExchangeRate =
+    currency === "MXN"
+      ? 0
+      : body.purchaseExchangeRate !== undefined && Number(body.purchaseExchangeRate) > 0
+      ? Number(body.purchaseExchangeRate)
+      : 0;
+  const fxUpdatedAt = currency === "MXN" ? "" : new Date().toISOString();
   const accountNumber = (body.accountNumber || "").trim().slice(0, 40);
   const clientNumber = (body.clientNumber || "").trim().slice(0, 40);
   const bankUsername = (body.bankUsername || "").trim().slice(0, 60);
@@ -165,9 +180,10 @@ export async function POST(req: Request) {
       `INSERT INTO accounts (
         name, type, institution, last4, currency, balance_cents, credit_limit_cents,
         cutoff_day, payment_day, statement_ready_days, annual_rate, exchange_rate,
+        acquired_date, purchase_exchange_rate, fx_updated_at,
         annual_fee_cents, annual_fee_month, min_balance_cents, account_role,
         sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -182,6 +198,9 @@ export async function POST(req: Request) {
       statementReadyDays,
       annualRate,
       exchangeRate,
+      acquiredDate,
+      purchaseExchangeRate,
+      fxUpdatedAt,
       annualFeeCents,
       annualFeeMonth,
       minBalanceCents,

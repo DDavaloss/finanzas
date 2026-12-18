@@ -18,6 +18,9 @@ export interface Account {
   statement_checked_cycle: string;
   annual_rate: number;
   exchange_rate: number;
+  acquired_date: string;
+  purchase_exchange_rate: number;
+  fx_updated_at: string;
   annual_fee_cents: number;
   annual_fee_month: number | null;
   min_balance_cents: number;

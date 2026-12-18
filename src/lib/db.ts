@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 8;
+const CURRENT_SCHEMA_VERSION = 9;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -105,6 +105,9 @@ function initSchema(db: Database.Database) {
       statement_checked_cycle TEXT NOT NULL DEFAULT '',
       annual_rate REAL NOT NULL DEFAULT 0,
       exchange_rate REAL NOT NULL DEFAULT 1,
+      acquired_date TEXT NOT NULL DEFAULT '',
+      purchase_exchange_rate REAL NOT NULL DEFAULT 0,
+      fx_updated_at TEXT NOT NULL DEFAULT '',
       annual_fee_cents INTEGER NOT NULL DEFAULT 0,
       annual_fee_month INTEGER,
       min_balance_cents INTEGER NOT NULL DEFAULT 0,
@@ -261,6 +264,15 @@ function runMigrations(db: Database.Database) {
   }
   if (!hasAccCol("statement_checked_cycle")) {
     db.exec("ALTER TABLE accounts ADD COLUMN statement_checked_cycle TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("acquired_date")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN acquired_date TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("purchase_exchange_rate")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN purchase_exchange_rate REAL NOT NULL DEFAULT 0");
+  }
+  if (!hasAccCol("fx_updated_at")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN fx_updated_at TEXT NOT NULL DEFAULT ''");
   }
 
   db.exec(`

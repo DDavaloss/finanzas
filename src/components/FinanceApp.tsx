@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   ArrowLeftRight,
@@ -23,6 +23,8 @@ import {
   BellRing,
   SlidersHorizontal,
   FileText,
+  Coins,
+  RefreshCw,
 } from "lucide-react";
 import { AuthUser } from "@/lib/auth";
 import { Account, Category, DashboardData, ExternalAccount, Transaction, TxType } from "@/types/finance";
@@ -38,6 +40,7 @@ import {
   getStatementReminderInfo,
 } from "@/lib/mx-calendar";
 import { formatExternalRefLabel } from "@/lib/bank-colors";
+import { computeFxPerformance } from "@/lib/fx";
 import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import TransactionModal from "./TransactionModal";
 import AccountsTab from "./AccountsTab";
@@ -67,6 +70,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [filterType, setFilterType] = useState<string>("");
   const [filterReimbursable, setFilterReimbursable] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  const [fxRefreshing, setFxRefreshing] = useState(false);
+  const fxAutoCheckedRef = useRef(false);
   const [showTxModal, setShowTxModal] = useState(false);
   const [defaultTxType, setDefaultTxType] = useState<TxType>("expense");
   const [defaultToAccountId, setDefaultToAccountId] = useState<string | undefined>(undefined);
@@ -141,6 +146,43 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       active = false;
     };
   }, [fetchAll]);
+
+  useEffect(() => {
+    if (fxAutoCheckedRef.current) return;
+    const hasForeign = accounts.some(
+      (a) => a.is_archived === 0 && a.currency.toUpperCase() !== "MXN"
+    );
+    if (!hasForeign) return;
+    fxAutoCheckedRef.current = true;
+    fetch("/api/fx/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: false }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.updatedCount > 0) {
+          loadData();
+        }
+      })
+      .catch(() => {});
+  }, [accounts, loadData]);
+
+  async function handleRefreshFx() {
+    setFxRefreshing(true);
+    try {
+      const res = await fetch("/api/fx/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: true }),
+      });
+      if (res.ok) {
+        await loadData();
+      }
+    } finally {
+      setFxRefreshing(false);
+    }
+  }
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -1036,6 +1078,178 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                       </div>
                     </div>
                   )}
+
+                  {/* Divisas y Cripto vs MXN */}
+                  {(() => {
+                    const fxAccounts = accounts.filter(
+                      (a) => a.is_archived === 0 && a.currency.toUpperCase() !== "MXN"
+                    );
+                    if (fxAccounts.length === 0) return null;
+
+                    let totalCurrentMxn = 0;
+                    let totalCostMxn = 0;
+                    let basisCount = 0;
+                    const items = fxAccounts.map((acc) => {
+                      const perf = computeFxPerformance(acc);
+                      totalCurrentMxn += perf.currentMxnCents;
+                      if (acc.purchase_exchange_rate > 0) {
+                        totalCostMxn += perf.costMxnCents;
+                        basisCount++;
+                      } else {
+                        totalCostMxn += perf.currentMxnCents;
+                      }
+                      return { acc, perf };
+                    });
+                    const totalPnlMxn = totalCurrentMxn - totalCostMxn;
+                    const totalPnlPct =
+                      totalCostMxn > 0 && basisCount > 0
+                        ? (totalPnlMxn / totalCostMxn) * 100
+                        : 0;
+
+                    return (
+                      <div className="rounded-3xl bg-gradient-to-r from-sky-500/10 via-white to-white dark:from-sky-500/10 dark:via-slate-900/90 dark:to-slate-900/90 border border-sky-500/25 shadow-sm dark:shadow-none p-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Coins className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                            <div>
+                              <h3 className="font-semibold text-slate-900 dark:text-white">
+                                Divisas y Cripto vs MXN
+                              </h3>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Actualización automática cada 24 h · Comparado contra tu fecha de compra
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {basisCount > 0 && (
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-xs font-mono font-semibold ${
+                                  totalPnlMxn >= 0
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                }`}
+                              >
+                                {totalPnlMxn >= 0 ? "+" : ""}
+                                {formatMoney(totalPnlMxn, "MXN", privacyMode, privacyDigits)} (
+                                {totalPnlPct >= 0 ? "+" : ""}
+                                {totalPnlPct.toFixed(2)}%)
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleRefreshFx}
+                              disabled={fxRefreshing}
+                              className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${fxRefreshing ? "animate-spin" : ""}`}
+                              />
+                              Actualizar precios
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {items.map(({ acc, perf }) => {
+                            const hasBasis = acc.purchase_exchange_rate > 0;
+                            const isUp = perf.pnlMxnCents >= 0;
+                            return (
+                              <div
+                                key={acc.id}
+                                className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800/80 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                      {acc.name}{" "}
+                                      <span className="text-xs font-mono text-sky-600 dark:text-sky-400">
+                                        ({acc.currency})
+                                      </span>
+                                    </p>
+                                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                                      {formatMoney(
+                                        acc.balance_cents,
+                                        acc.currency,
+                                        privacyMode,
+                                        privacyDigits
+                                      )}{" "}
+                                      ≈{" "}
+                                      <strong className="text-slate-800 dark:text-slate-200">
+                                        {formatMoney(
+                                          perf.currentMxnCents,
+                                          "MXN",
+                                          privacyMode,
+                                          privacyDigits
+                                        )}
+                                      </strong>{" "}
+                                      (Hoy: ${acc.exchange_rate})
+                                    </p>
+                                  </div>
+                                  {hasBasis && (
+                                    <span
+                                      className={`text-xs font-mono font-bold whitespace-nowrap ${
+                                        isUp
+                                          ? "text-emerald-600 dark:text-emerald-400"
+                                          : "text-rose-600 dark:text-rose-400"
+                                      }`}
+                                    >
+                                      {isUp ? "+" : ""}
+                                      {formatMoney(
+                                        perf.pnlMxnCents,
+                                        "MXN",
+                                        privacyMode,
+                                        privacyDigits
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {hasBasis ? (
+                                  <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      Entrada{acc.acquired_date ? ` (${formatDateEs(acc.acquired_date)})` : ""}:{" "}
+                                      <strong className="font-mono">
+                                        ${acc.purchase_exchange_rate.toFixed(2)}
+                                      </strong>{" "}
+                                      ·{" "}
+                                      <span
+                                        className={
+                                          perf.diffPerUnit >= 0
+                                            ? "text-emerald-600 dark:text-emerald-400"
+                                            : "text-rose-600 dark:text-rose-400"
+                                        }
+                                      >
+                                        {perf.diffPerUnit >= 0 ? "+" : ""}$
+                                        {perf.diffPerUnit.toFixed(2)}/{acc.currency} (
+                                        {perf.pnlPct >= 0 ? "+" : ""}
+                                        {perf.pnlPct.toFixed(2)}%)
+                                      </span>
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        perf.signal === "sell"
+                                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                          : perf.signal === "buy_dip"
+                                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                          : "bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                      }`}
+                                    >
+                                      {perf.signalLabel}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <p className="text-[11px] text-slate-400">
+                                    Edita esta cuenta en <strong>Cuentas</strong> para indicar la fecha
+                                    y TC del día que la obtuviste.
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Active MSI Tracker */}
                   {dashboard.activeMsi && dashboard.activeMsi.length > 0 && (

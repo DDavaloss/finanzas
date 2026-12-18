@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
+import { fetchRateToMxn } from "@/lib/fx";
 
 export async function GET(req: Request) {
   const user = await getSessionUser();
@@ -7,24 +8,11 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const currency = (url.searchParams.get("currency") || "MXN").trim().toUpperCase();
-  if (currency === "MXN") {
-    return NextResponse.json({ currency: "MXN", rateToMxn: 1 });
-  }
+  const date = url.searchParams.get("date") || undefined;
 
-  try {
-    const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(currency)}`, {
-      signal: AbortSignal.timeout(3500),
-      cache: "no-store",
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { rates?: Record<string, number> };
-      const rate = data?.rates?.MXN;
-      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
-        return NextResponse.json({ currency, rateToMxn: Number(rate.toFixed(4)) });
-      }
-    }
-  } catch {
-    // Fallback below
+  const result = await fetchRateToMxn(currency, date);
+  if (result) {
+    return NextResponse.json(result);
   }
 
   return NextResponse.json(
