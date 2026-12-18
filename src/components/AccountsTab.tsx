@@ -1632,6 +1632,8 @@ export default function AccountsTab({
                       <DatePickerEs
                         value={acquiredDate}
                         onChange={setAcquiredDate}
+                        align="left"
+                        placeholder="DD/MM/AAAA"
                       />
                     </div>
                     <div>

@@ -8,6 +8,8 @@ interface DatePickerEsProps {
   value: string;
   onChange: (nextIso: string) => void;
   id?: string;
+  align?: "left" | "right" | "center";
+  placeholder?: string;
 }
 
 const WEEKDAYS_MON_FIRST = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
@@ -30,7 +32,13 @@ function toIsoDate(year: number, month: number, day: number): string {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-export default function DatePickerEs({ value, onChange, id }: DatePickerEsProps) {
+export default function DatePickerEs({
+  value,
+  onChange,
+  id,
+  align = "right",
+  placeholder,
+}: DatePickerEsProps) {
   const initialParts = parseIsoDateParts(value);
   const [open, setOpen] = useState(false);
   const [viewYear, setViewYear] = useState(initialParts.year);
@@ -110,7 +118,9 @@ export default function DatePickerEs({ value, onChange, id }: DatePickerEsProps)
         aria-haspopup="dialog"
         className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white flex items-center justify-between gap-2 text-sm font-medium focus:outline-none focus:border-emerald-500 cursor-pointer"
       >
-        <span className="font-mono tracking-tight">{formatDateEs(value)}</span>
+        <span className="font-mono tracking-tight">
+          {value ? formatDateEs(value) : placeholder || formatDateEs(value)}
+        </span>
         <Calendar className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
       </button>
 
@@ -118,7 +128,13 @@ export default function DatePickerEs({ value, onChange, id }: DatePickerEsProps)
         <div
           role="dialog"
           aria-label="Seleccionar fecha"
-          className="absolute right-0 mt-2 w-72 z-50 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3.5 space-y-3"
+          className={`absolute ${
+            align === "left"
+              ? "left-0"
+              : align === "center"
+              ? "left-1/2 -translate-x-1/2"
+              : "right-0"
+          } mt-2 w-72 max-w-[calc(100vw-3rem)] z-50 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3.5 space-y-3`}
         >
           <div className="flex items-center justify-between">
             <button
