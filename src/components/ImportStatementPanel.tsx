@@ -32,6 +32,18 @@ interface ReconcileRow {
   isReimbursable: boolean;
 }
 
+interface DetectedMetadata {
+  bank: "openbank" | "banorte" | "banamex" | "santander" | "generic";
+  bankLabel: string;
+  last4?: string;
+  clabe?: string;
+  cutoffDate?: string;
+  paymentDueDate?: string;
+  pagoNoInteresesCents?: number;
+  totalDebtCents?: number;
+  creditLimitCents?: number;
+}
+
 interface ImportStatementPanelProps {
   accounts: Account[];
   categories: Category[];
@@ -62,6 +74,8 @@ export default function ImportStatementPanel({
   );
   const [content, setContent] = useState("");
   const [rows, setRows] = useState<ReconcileRow[]>([]);
+  const [metadata, setMetadata] = useState<DetectedMetadata | null>(null);
+  const [autoMatchedMsg, setAutoMatchedMsg] = useState<string | null>(null);
   const [summary, setSummary] = useState<{
     totalParsed: number;
     matchedCount: number;
@@ -83,34 +97,56 @@ export default function ImportStatementPanel({
     if (!file) return;
     setError(null);
     setSuccessMsg(null);
+    setAutoMatchedMsg(null);
     try {
       const text = await file.text();
+      if (!text.trim()) {
+        setContent("");
+        setError(
+          `El archivo "${file.name}" está vacío (0 bytes). Si viene de un PDF con contraseña o escaneado (como suele ocurrir con Santander), primero quítale la contraseña o exporta el texto antes de subirlo.`
+        );
+        return;
+      }
       setContent(text);
     } catch {
       setError("No se pudo leer el archivo seleccionado.");
     }
   }
 
-  async function handleAnalyze() {
-    if (!accountId || !content.trim()) {
-      setError("Selecciona una cuenta y sube o pega tu archivo .md / .csv.");
+  async function handleAnalyze(autoDetectAccount = true) {
+    if (!content.trim()) {
+      setError("Sube o pega tu archivo .md / .csv primero.");
       return;
     }
     setLoading(true);
     setError(null);
     setSuccessMsg(null);
+    setAutoMatchedMsg(null);
     try {
       const res = await fetch("/api/statement/reconcile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: Number(accountId), content }),
+        body: JSON.stringify({
+          accountId: accountId ? Number(accountId) : undefined,
+          content,
+          autoDetectAccount,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || "No se pudo analizar el estado de cuenta.");
         setRows([]);
         setSummary(null);
+        setMetadata(null);
       } else {
+        if (data.matchedAccountId && String(data.matchedAccountId) !== accountId) {
+          setAccountId(String(data.matchedAccountId));
+          setAutoMatchedMsg(
+            `Tarjeta detectada automáticamente: ${data.account?.name || ""}${
+              data.metadata?.last4 ? ` (••${data.metadata.last4})` : ""
+            }`
+          );
+        }
         const mapped: ReconcileRow[] = (data.rows || []).map(
           (r: Omit<ReconcileRow, "selected" | "categoryId" | "isReimbursable">) => ({
             ...r,
@@ -121,6 +157,7 @@ export default function ImportStatementPanel({
         );
         setRows(mapped);
         setSummary(data.summary);
+        setMetadata(data.metadata || null);
       }
     } catch {
       setError("Error de conexión al analizar.");
@@ -174,6 +211,8 @@ export default function ImportStatementPanel({
         );
         setRows([]);
         setSummary(null);
+        setMetadata(null);
+        setAutoMatchedMsg(null);
         setUpdateBalance("");
         onImported();
       }
@@ -278,7 +317,7 @@ export default function ImportStatementPanel({
 
           <button
             type="button"
-            onClick={handleAnalyze}
+            onClick={() => handleAnalyze(true)}
             disabled={loading || !content.trim()}
             className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition"
           >
@@ -286,8 +325,79 @@ export default function ImportStatementPanel({
             Analizar, comparar y categorizar
           </button>
 
+          {autoMatchedMsg && (
+            <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-indigo-800 dark:text-indigo-200 text-xs flex items-center justify-between gap-2 flex-wrap">
+              <span>{autoMatchedMsg}</span>
+            </div>
+          )}
+
           {summary && rows.length > 0 && (
             <div className="space-y-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+              {metadata && metadata.bank !== "generic" && (
+                <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-500/25 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+                      Estado de cuenta detectado: {metadata.bankLabel}
+                      {metadata.last4 ? ` ••${metadata.last4}` : ""}
+                    </span>
+                    {metadata.cutoffDate && (
+                      <span className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                        Corte: <strong>{formatDateEs(metadata.cutoffDate)}</strong>
+                        {metadata.paymentDueDate
+                          ? ` • Límite de pago: ${formatDateEs(metadata.paymentDueDate)}`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                    {metadata.pagoNoInteresesCents !== undefined && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-indigo-100 dark:border-indigo-500/20">
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          Pago sin intereses
+                        </span>
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {formatMoney(
+                            metadata.pagoNoInteresesCents,
+                            selectedAccount?.currency || "MXN",
+                            privacyMode,
+                            privacyDigits
+                          )}
+                        </strong>
+                      </div>
+                    )}
+                    {metadata.totalDebtCents !== undefined && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-indigo-100 dark:border-indigo-500/20">
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          Saldo deudor total
+                        </span>
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {formatMoney(
+                            metadata.totalDebtCents,
+                            selectedAccount?.currency || "MXN",
+                            privacyMode,
+                            privacyDigits
+                          )}
+                        </strong>
+                      </div>
+                    )}
+                    {metadata.creditLimitCents !== undefined && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-indigo-100 dark:border-indigo-500/20">
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          Límite de crédito
+                        </span>
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {formatMoney(
+                            metadata.creditLimitCents,
+                            selectedAccount?.currency || "MXN",
+                            privacyMode,
+                            privacyDigits
+                          )}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                 <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                   <span className="text-slate-500 block">Detectados</span>
@@ -483,6 +593,28 @@ export default function ImportStatementPanel({
                     placeholder={`Opcional (${selectedAccount?.type === "credit" ? "ej. deuda al corte" : "saldo final"})`}
                     className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                   />
+                  {metadata && (metadata.totalDebtCents !== undefined || metadata.pagoNoInteresesCents !== undefined) && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {metadata.totalDebtCents !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => setUpdateBalance((metadata.totalDebtCents! / 100).toFixed(2))}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[11px] font-medium cursor-pointer transition"
+                        >
+                          Usar saldo deudor total ({formatMoney(metadata.totalDebtCents, selectedAccount?.currency || "MXN", privacyMode, privacyDigits)})
+                        </button>
+                      )}
+                      {metadata.pagoNoInteresesCents !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => setUpdateBalance((metadata.pagoNoInteresesCents! / 100).toFixed(2))}
+                          className="px-2.5 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-medium cursor-pointer transition"
+                        >
+                          Usar pago sin intereses ({formatMoney(metadata.pagoNoInteresesCents, selectedAccount?.currency || "MXN", privacyMode, privacyDigits)})
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
