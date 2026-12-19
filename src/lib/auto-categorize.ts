@@ -59,8 +59,12 @@ const EXPENSE_RULES: Array<{ category: string; keywords: RegExp }> = [
 
 const INCOME_RULES: Array<{ category: string; keywords: RegExp }> = [
   {
+    category: "Dividendos y FIBRAs",
+    keywords: /\b(dividendo|dividendos|distribucion fibra|fibra|reembolso de capital|gbm)\b/i,
+  },
+  {
     category: "Rendimientos SOFIPO",
-    keywords: /\b(rendimiento|interes ganado|intereses|gat|openbank|nu|cajita|cetes)\b/i,
+    keywords: /\b(rendimiento|interes ganado|intereses|gat|openbank|nu|cajita|cetes|smart\s*cash)\b/i,
   },
   {
     category: "Cashback y Bonificaciones",

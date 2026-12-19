@@ -1,0 +1,974 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  TrendingUp,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Pencil,
+  Coins,
+  X,
+  Loader2,
+  Sparkles,
+  Building2,
+} from "lucide-react";
+import {
+  Account,
+  InvestmentAssetType,
+  InvestmentDividend,
+  InvestmentPosition,
+  InvestmentSummary,
+} from "@/types/finance";
+import { formatDateEs, formatMoney, getTodayIso } from "@/lib/format";
+import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
+import DatePickerEs from "./DatePickerEs";
+
+interface InvestmentsSectionProps {
+  accounts: Account[];
+  onRefreshAccounts: () => void;
+}
+
+const ASSET_TYPE_LABELS: Record<InvestmentAssetType, string> = {
+  etf: "ETF",
+  stock: "Acción",
+  fibra: "FIBRA",
+  smart_cash: "Smart Cash",
+  bond: "Bono / CETES",
+  other: "Otro",
+};
+
+export default function InvestmentsSection({
+  accounts,
+  onRefreshAccounts,
+}: InvestmentsSectionProps) {
+  const privacyMode = usePrivacyMode();
+  const privacyDigits = usePrivacyDigits();
+
+  const [positions, setPositions] = useState<InvestmentPosition[]>([]);
+  const [dividends, setDividends] = useState<InvestmentDividend[]>([]);
+  const [summary, setSummary] = useState<InvestmentSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshingPrices, setRefreshingPrices] = useState(false);
+  const [creatingGbm, setCreatingGbm] = useState(false);
+
+  // Position modal
+  const [showPosModal, setShowPosModal] = useState(false);
+  const [editingPosId, setEditingPosId] = useState<number | null>(null);
+  const [posAccountId, setPosAccountId] = useState("");
+  const [ticker, setTicker] = useState("");
+  const [posName, setPosName] = useState("");
+  const [assetType, setAssetType] = useState<InvestmentAssetType>("etf");
+  const [posCurrency, setPosCurrency] = useState("MXN");
+  const [shares, setShares] = useState("");
+  const [avgCost, setAvgCost] = useState("");
+  const [currentPrice, setCurrentPrice] = useState("");
+  const [dividendYield, setDividendYield] = useState("");
+  const [acquiredDate, setAcquiredDate] = useState("");
+  const [syncBalance, setSyncBalance] = useState(false);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [posSaving, setPosSaving] = useState(false);
+  const [posError, setPosError] = useState<string | null>(null);
+
+  // Dividend modal
+  const [showDivModal, setShowDivModal] = useState(false);
+  const [divAccountId, setDivAccountId] = useState("");
+  const [divPositionId, setDivPositionId] = useState("");
+  const [divTicker, setDivTicker] = useState("");
+  const [divGross, setDivGross] = useState("");
+  const [divTax, setDivTax] = useState("");
+  const [divCurrency, setDivCurrency] = useState("MXN");
+  const [divPayDate, setDivPayDate] = useState(getTodayIso());
+  const [divNotes, setDivNotes] = useState("");
+  const [divRecordIncome, setDivRecordIncome] = useState(true);
+  const [divSaving, setDivSaving] = useState(false);
+  const [divError, setDivError] = useState<string | null>(null);
+
+  const investmentAccounts = accounts.filter(
+    (a) => a.is_archived === 0 && (a.type === "investment" || a.type === "savings")
+  );
+  const gbmOrInvAccounts = accounts.filter(
+    (a) => a.is_archived === 0 && a.type === "investment"
+  );
+
+  const loadInvestments = useCallback(async () => {
+    try {
+      const res = await fetch("/api/investments", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setPositions(data.positions || []);
+      setDividends(data.dividends || []);
+      setSummary(data.summary || null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadInvestments();
+  }, [loadInvestments]);
+
+  async function handleQuickCreateGbm() {
+    setCreatingGbm(true);
+    try {
+      const res = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "GBM+ Portafolio",
+          type: "investment",
+          institution: "GBM",
+          currency: "MXN",
+          balance: 0,
+          annualRate: 0,
+          color: "#141414",
+        }),
+      });
+      if (res.ok) {
+        onRefreshAccounts();
+      }
+    } finally {
+      setCreatingGbm(false);
+    }
+  }
+
+  function openNewPosition() {
+    const defaultAcc = gbmOrInvAccounts[0] || investmentAccounts[0] || accounts[0];
+    setEditingPosId(null);
+    setPosAccountId(defaultAcc ? String(defaultAcc.id) : "");
+    setTicker("");
+    setPosName("");
+    setAssetType("etf");
+    setPosCurrency(defaultAcc?.currency || "MXN");
+    setShares("");
+    setAvgCost("");
+    setCurrentPrice("");
+    setDividendYield("");
+    setAcquiredDate("");
+    setSyncBalance(false);
+    setPosError(null);
+    setShowPosModal(true);
+  }
+
+  function openEditPosition(pos: InvestmentPosition) {
+    setEditingPosId(pos.id);
+    setPosAccountId(String(pos.account_id));
+    setTicker(pos.ticker);
+    setPosName(pos.name || "");
+    setAssetType(pos.asset_type);
+    setPosCurrency(pos.currency || "MXN");
+    setShares(String(pos.shares));
+    setAvgCost((pos.avg_cost_cents / 100).toFixed(2));
+    setCurrentPrice((pos.current_price_cents / 100).toFixed(2));
+    setDividendYield(pos.annual_dividend_yield > 0 ? String(pos.annual_dividend_yield) : "");
+    setAcquiredDate(pos.acquired_date || "");
+    setSyncBalance(false);
+    setPosError(null);
+    setShowPosModal(true);
+  }
+
+  async function handleLookupQuote() {
+    if (!ticker.trim()) return;
+    setQuoteLoading(true);
+    setPosError(null);
+    try {
+      const res = await fetch(
+        `/api/investments/refresh?ticker=${encodeURIComponent(ticker.trim())}&currency=${encodeURIComponent(posCurrency)}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setPosError(data.error || "No se encontró el precio automático.");
+      } else {
+        setCurrentPrice(String(data.price));
+        if (!posName.trim() && data.name) {
+          setPosName(data.name);
+        }
+      }
+    } catch {
+      setPosError("Error consultando cotización.");
+    } finally {
+      setQuoteLoading(false);
+    }
+  }
+
+  async function handleSavePosition(e: React.FormEvent) {
+    e.preventDefault();
+    setPosSaving(true);
+    setPosError(null);
+    try {
+      const method = editingPosId ? "PATCH" : "POST";
+      const res = await fetch("/api/investments", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingPosId || undefined,
+          accountId: Number(posAccountId),
+          ticker,
+          name: posName,
+          assetType,
+          currency: posCurrency,
+          shares: Number(shares),
+          avgCost: Number(avgCost),
+          currentPrice: currentPrice === "" ? Number(avgCost) : Number(currentPrice),
+          annualDividendYield: dividendYield === "" ? 0 : Number(dividendYield),
+          acquiredDate,
+          syncAccountBalance: syncBalance,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPosError(data.error || "No se pudo guardar la posición.");
+      } else {
+        setShowPosModal(false);
+        await loadInvestments();
+        if (syncBalance) onRefreshAccounts();
+      }
+    } catch {
+      setPosError("Error de conexión.");
+    } finally {
+      setPosSaving(false);
+    }
+  }
+
+  async function handleDeletePosition(pos: InvestmentPosition) {
+    if (!confirm(`¿Eliminar ${pos.ticker} de tu portafolio?`)) return;
+    await fetch(`/api/investments?id=${pos.id}`, { method: "DELETE" });
+    await loadInvestments();
+  }
+
+  function openNewDividend(prefillPos?: InvestmentPosition) {
+    const defaultAcc =
+      (prefillPos && accounts.find((a) => a.id === prefillPos.account_id)) ||
+      gbmOrInvAccounts[0] ||
+      investmentAccounts[0] ||
+      accounts[0];
+    setDivAccountId(defaultAcc ? String(defaultAcc.id) : "");
+    setDivPositionId(prefillPos ? String(prefillPos.id) : "");
+    setDivTicker(prefillPos ? prefillPos.ticker : "");
+    setDivGross("");
+    setDivTax("");
+    setDivCurrency(prefillPos?.currency || defaultAcc?.currency || "MXN");
+    setDivPayDate(getTodayIso());
+    setDivNotes("");
+    setDivRecordIncome(true);
+    setDivError(null);
+    setShowDivModal(true);
+  }
+
+  async function handleSaveDividend(e: React.FormEvent) {
+    e.preventDefault();
+    setDivSaving(true);
+    setDivError(null);
+    try {
+      const res = await fetch("/api/investments/dividends", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: Number(divAccountId),
+          positionId: divPositionId ? Number(divPositionId) : null,
+          ticker: divTicker,
+          grossAmount: Number(divGross),
+          taxWithheld: divTax === "" ? 0 : Number(divTax),
+          currency: divCurrency,
+          payDate: divPayDate,
+          notes: divNotes,
+          recordAsIncome: divRecordIncome,
+          affectBalance: divRecordIncome,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDivError(data.error || "No se pudo registrar el dividendo.");
+      } else {
+        setShowDivModal(false);
+        await loadInvestments();
+        if (divRecordIncome) onRefreshAccounts();
+      }
+    } catch {
+      setDivError("Error de conexión.");
+    } finally {
+      setDivSaving(false);
+    }
+  }
+
+  async function handleDeleteDividend(id: number) {
+    if (!confirm("¿Eliminar este registro de dividendo?")) return;
+    await fetch(`/api/investments/dividends?id=${id}`, { method: "DELETE" });
+    await loadInvestments();
+  }
+
+  async function handleRefreshAllPrices() {
+    setRefreshingPrices(true);
+    try {
+      await fetch("/api/investments/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: true }),
+      });
+      await loadInvestments();
+    } finally {
+      setRefreshingPrices(false);
+    }
+  }
+
+  const netDividendPreview = Math.max(0, (Number(divGross) || 0) - (Number(divTax) || 0));
+
+  return (
+    <div className="pt-4 border-t border-slate-200 dark:border-slate-800/80 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-2xl bg-slate-900 dark:bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+            <TrendingUp className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              GBM+ · Inversiones, ETFs, FIBRAs y Dividendos
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Lleva tus acciones, ETFs, FIBRAs, Smart Cash y cobros de dividendos con precios de mercado.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {gbmOrInvAccounts.length === 0 && (
+            <button
+              type="button"
+              onClick={handleQuickCreateGbm}
+              disabled={creatingGbm}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {creatingGbm ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Building2 className="w-3.5 h-3.5" />
+              )}
+              Crear cuenta GBM+
+            </button>
+          )}
+          {positions.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRefreshAllPrices}
+              disabled={refreshingPrices}
+              className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingPrices ? "animate-spin" : ""}`} />
+              Actualizar precios
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openNewPosition}
+            disabled={accounts.length === 0}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Posición
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewDividend()}
+            disabled={accounts.length === 0}
+            className="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Coins className="w-3.5 h-3.5" />
+            Dividendo
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="p-6 text-center text-xs text-slate-400">Cargando portafolio...</div>
+      ) : positions.length === 0 && dividends.length === 0 ? (
+        <div className="p-5 rounded-3xl bg-white dark:bg-slate-900/70 border border-dashed border-slate-300 dark:border-slate-800 text-center space-y-2">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+            Aún no registras emisoras ni dividendos en GBM+
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Agrega tus ETFs (`VOO`, `IVVPESO`), FIBRAs (`FMTY14`, `FUNO11`), acciones (`AAPL`, `NVDA`) o Smart Cash para ver tu plusvalía y llevar el control de dividendos.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* KPIs */}
+          {summary && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Portafolio (MXN)
+                </span>
+                <strong className="text-base font-mono text-slate-900 dark:text-white">
+                  {formatMoney(summary.totalCurrentMxnCents, "MXN", privacyMode, privacyDigits)}
+                </strong>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Plusvalía / Minusvalía
+                </span>
+                <strong
+                  className={`text-sm sm:text-base font-mono ${
+                    summary.totalPnlMxnCents >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {summary.totalPnlMxnCents >= 0 ? "+" : ""}
+                  {formatMoney(summary.totalPnlMxnCents, "MXN", privacyMode, privacyDigits)} (
+                  {summary.totalPnlPct >= 0 ? "+" : ""}
+                  {summary.totalPnlPct.toFixed(2)}%)
+                </strong>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Dividendos este año
+                </span>
+                <strong className="text-base font-mono text-emerald-600 dark:text-emerald-400">
+                  +{formatMoney(summary.yearDividendsMxnCents, "MXN", privacyMode, privacyDigits)}
+                </strong>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Dividendo anual est.
+                </span>
+                <strong className="text-base font-mono text-indigo-600 dark:text-indigo-400">
+                  +{formatMoney(summary.estimatedAnnualDividendsMxnCents, "MXN", privacyMode, privacyDigits)}
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {/* Positions */}
+          {positions.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {positions.map((pos) => {
+                const curValCents = Math.round(pos.shares * pos.current_price_cents);
+                const costValCents = Math.round(pos.shares * pos.avg_cost_cents);
+                const pnlCents = curValCents - costValCents;
+                const pnlPct = costValCents > 0 ? (pnlCents / costValCents) * 100 : 0;
+                const isUp = pnlCents >= 0;
+
+                return (
+                  <div
+                    key={pos.id}
+                    className="p-4 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">
+                            {pos.ticker}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                            {ASSET_TYPE_LABELS[pos.asset_type]}
+                          </span>
+                          {pos.annual_dividend_yield > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Yield {pos.annual_dividend_yield}%
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {pos.name} · {pos.account_name}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openNewDividend(pos)}
+                          title="Registrar dividendo"
+                          className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 cursor-pointer"
+                        >
+                          <Coins className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditPosition(pos)}
+                          title="Editar posición"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePosition(pos)}
+                          title="Eliminar posición"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-end justify-between gap-2">
+                      <div>
+                        <p className="text-lg font-bold font-mono text-slate-900 dark:text-white">
+                          {formatMoney(curValCents, pos.currency, privacyMode, privacyDigits)}
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {pos.shares} tít. · Prom: ${(pos.avg_cost_cents / 100).toFixed(2)} · Hoy: $
+                          {(pos.current_price_cents / 100).toFixed(2)}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-xs font-mono font-semibold ${
+                          isUp
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {isUp ? "+" : ""}
+                        {formatMoney(pnlCents, pos.currency, privacyMode, privacyDigits)} (
+                        {isUp ? "+" : ""}
+                        {pnlPct.toFixed(2)}%)
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Recent Dividends */}
+          {dividends.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                  Historial de Dividendos y Distribuciones FIBRA
+                </h4>
+                <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                  Total histórico: +
+                  {formatMoney(
+                    summary?.allTimeDividendsMxnCents || 0,
+                    "MXN",
+                    privacyMode,
+                    privacyDigits
+                  )}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {dividends.slice(0, 12).map((d) => (
+                  <div
+                    key={d.id}
+                    className="py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        {d.ticker}
+                      </span>{" "}
+                      <span className="text-slate-500 dark:text-slate-400">
+                        · {formatDateEs(d.pay_date)} · {d.account_name}
+                      </span>
+                      {d.tax_withheld_cents > 0 && (
+                        <span className="block text-[10px] text-slate-400">
+                          Bruto {formatMoney(d.gross_amount_cents, d.currency, privacyMode, privacyDigits)} − ISR{" "}
+                          {formatMoney(d.tax_withheld_cents, d.currency, privacyMode, privacyDigits)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                        +{formatMoney(d.net_amount_cents, d.currency, privacyMode, privacyDigits)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDividend(d.id)}
+                        className="p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
+                        title="Eliminar dividendo"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Position Modal */}
+      {showPosModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 dark:text-white">
+                {editingPosId ? "Editar posición" : "Nueva posición (GBM / Bolsa)"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPosModal(false)}
+                className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePosition} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                  Cuenta de inversión
+                </label>
+                <select
+                  required
+                  value={posAccountId}
+                  onChange={(e) => setPosAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                >
+                  {(investmentAccounts.length > 0 ? investmentAccounts : accounts).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.institution || a.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Tipo de activo
+                  </label>
+                  <select
+                    value={assetType}
+                    onChange={(e) => setAssetType(e.target.value as InvestmentAssetType)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                  >
+                    <option value="etf">ETF (VOO, IVVPESO)</option>
+                    <option value="stock">Acción (AAPL, NVDA)</option>
+                    <option value="fibra">FIBRA (FMTY14, FUNO11)</option>
+                    <option value="smart_cash">Smart Cash</option>
+                    <option value="bond">Bono / CETES</option>
+                    <option value="other">Otro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Moneda
+                  </label>
+                  <select
+                    value={posCurrency}
+                    onChange={(e) => setPosCurrency(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                  >
+                    <option value="MXN">MXN</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Ticker / Emisora
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ticker}
+                    onChange={(e) => setTicker(e.target.value.toUpperCase())}
+                    placeholder="Ej. VOO, FMTY14"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Nombre (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={posName}
+                    onChange={(e) => setPosName(e.target.value)}
+                    placeholder="Vanguard S&P 500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Títulos / Acciones
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    required
+                    value={shares}
+                    onChange={(e) => setShares(e.target.value)}
+                    placeholder="10"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Precio prom. compra ({posCurrency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={avgCost}
+                    onChange={(e) => setAvgCost(e.target.value)}
+                    placeholder="105.50"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                  Precio actual de mercado ({posCurrency})
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={currentPrice}
+                    onChange={(e) => setCurrentPrice(e.target.value)}
+                    placeholder="Igual al de compra si está vacío"
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                  {assetType !== "smart_cash" && (
+                    <button
+                      type="button"
+                      onClick={handleLookupQuote}
+                      disabled={quoteLoading || !ticker.trim()}
+                      className="px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${quoteLoading ? "animate-spin" : ""}`} />
+                      Cotizar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Fecha de compra (opc.)
+                  </label>
+                  <DatePickerEs
+                    value={acquiredDate}
+                    onChange={setAcquiredDate}
+                    align="left"
+                    placeholder="DD/MM/AAAA"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Dividend Yield anual % (opc.)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={dividendYield}
+                    onChange={(e) => setDividendYield(e.target.value)}
+                    placeholder="Ej. 8.5 (FIBRA)"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncBalance}
+                  onChange={(e) => setSyncBalance(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-emerald-500"
+                />
+                Actualizar saldo total de la cuenta con la suma del portafolio
+              </label>
+
+              {posError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-xl">
+                  {posError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={posSaving}
+                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {posSaving ? "Guardando..." : editingPosId ? "Guardar cambios" : "Agregar posición"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Dividend Modal */}
+      {showDivModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 dark:text-white">
+                Registrar Dividendo / Distribución FIBRA
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowDivModal(false)}
+                className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDividend} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                  Cuenta donde se abonó
+                </label>
+                <select
+                  required
+                  value={divAccountId}
+                  onChange={(e) => setDivAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                >
+                  {(investmentAccounts.length > 0 ? investmentAccounts : accounts).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.institution || a.type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {positions.length > 0 && (
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Emisora de tu portafolio (opcional)
+                  </label>
+                  <select
+                    value={divPositionId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDivPositionId(val);
+                      const found = positions.find((p) => String(p.id) === val);
+                      if (found) {
+                        setDivTicker(found.ticker);
+                        setDivCurrency(found.currency);
+                        setDivAccountId(String(found.account_id));
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                  >
+                    <option value="">Otra / manual</option>
+                    {positions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.ticker} — {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Ticker / Emisora
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={divTicker}
+                    onChange={(e) => setDivTicker(e.target.value.toUpperCase())}
+                    placeholder="Ej. FMTY14, VOO"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Fecha de pago
+                  </label>
+                  <DatePickerEs value={divPayDate} onChange={setDivPayDate} align="right" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Monto bruto ({divCurrency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={divGross}
+                    onChange={(e) => setDivGross(e.target.value)}
+                    placeholder="250.00"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    ISR retenido (opcional)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={divTax}
+                    onChange={(e) => setDivTax(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              {Number(divGross) > 0 && (
+                <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2 rounded-xl font-mono">
+                  Neto recibido: ${netDividendPreview.toFixed(2)} {divCurrency}
+                </p>
+              )}
+
+              <div>
+                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                  Notas (opcional, ej. Reembolso de capital)
+                </label>
+                <input
+                  type="text"
+                  value={divNotes}
+                  onChange={(e) => setDivNotes(e.target.value)}
+                  placeholder="Distribución mensual FIBRA / Dividendo trimestral"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={divRecordIncome}
+                  onChange={(e) => setDivRecordIncome(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-emerald-500"
+                />
+                Registrar también como ingreso en Movimientos (Dividendos y FIBRAs)
+              </label>
+
+              {divError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-xl">
+                  {divError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={divSaving}
+                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {divSaving ? "Guardando..." : "Guardar dividendo"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

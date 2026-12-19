@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 9;
+const CURRENT_SCHEMA_VERSION = 10;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -38,6 +38,7 @@ function seedDefaultCategories(db: Database.Database) {
     ["Otros Gastos", "expense", "tag", "#64748b"],
     ["Salario / Nómina", "income", "briefcase", "#10b981"],
     ["Rendimientos SOFIPO", "income", "trending-up", "#22c55e"],
+    ["Dividendos y FIBRAs", "income", "trending-up", "#10b981"],
     ["Cashback y Bonificaciones", "income", "gift", "#06b6d4"],
     ["Freelance / Negocio", "income", "laptop", "#34d399"],
     ["Reembolsos / Terceros", "income", "rotate-ccw", "#84cc16"],
@@ -395,6 +396,40 @@ function runMigrations(db: Database.Database) {
       transaction_id INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS investment_positions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      ticker TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      asset_type TEXT NOT NULL DEFAULT 'etf' CHECK (asset_type IN ('stock', 'etf', 'fibra', 'smart_cash', 'bond', 'other')),
+      currency TEXT NOT NULL DEFAULT 'MXN',
+      shares REAL NOT NULL DEFAULT 0,
+      avg_cost_cents INTEGER NOT NULL DEFAULT 0,
+      current_price_cents INTEGER NOT NULL DEFAULT 0,
+      annual_dividend_yield REAL NOT NULL DEFAULT 0,
+      acquired_date TEXT NOT NULL DEFAULT '',
+      price_updated_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_investment_positions_account ON investment_positions(account_id);
+
+    CREATE TABLE IF NOT EXISTS investment_dividends (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      position_id INTEGER REFERENCES investment_positions(id) ON DELETE SET NULL,
+      ticker TEXT NOT NULL,
+      gross_amount_cents INTEGER NOT NULL,
+      tax_withheld_cents INTEGER NOT NULL DEFAULT 0,
+      net_amount_cents INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'MXN',
+      pay_date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_investment_dividends_date ON investment_dividends(pay_date DESC);
   `);
 }
 

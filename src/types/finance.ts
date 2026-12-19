@@ -2,6 +2,51 @@ export type AccountType = "debit" | "credit" | "cash" | "savings" | "investment"
 export type AccountRole = "general" | "main" | "bridge" | "yield";
 export type TxType = "expense" | "income" | "transfer" | "card_payment";
 export type ReimbursementStatus = "none" | "pending" | "paid";
+export type InvestmentAssetType = "stock" | "etf" | "fibra" | "smart_cash" | "bond" | "other";
+
+export interface InvestmentPosition {
+  id: number;
+  account_id: number;
+  account_name?: string;
+  account_institution?: string;
+  account_currency?: string;
+  account_exchange_rate?: number;
+  ticker: string;
+  name: string;
+  asset_type: InvestmentAssetType;
+  currency: string;
+  shares: number;
+  avg_cost_cents: number;
+  current_price_cents: number;
+  annual_dividend_yield: number;
+  acquired_date: string;
+  price_updated_at: string;
+}
+
+export interface InvestmentDividend {
+  id: number;
+  account_id: number;
+  account_name?: string;
+  position_id: number | null;
+  ticker: string;
+  gross_amount_cents: number;
+  tax_withheld_cents: number;
+  net_amount_cents: number;
+  currency: string;
+  pay_date: string;
+  notes: string;
+}
+
+export interface InvestmentSummary {
+  totalCurrentMxnCents: number;
+  totalCostMxnCents: number;
+  totalPnlMxnCents: number;
+  totalPnlPct: number;
+  monthDividendsMxnCents: number;
+  yearDividendsMxnCents: number;
+  allTimeDividendsMxnCents: number;
+  estimatedAnnualDividendsMxnCents: number;
+}
 
 export interface Account {
   id: number;

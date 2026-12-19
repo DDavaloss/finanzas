@@ -40,6 +40,7 @@ import {
 } from "@/lib/format";
 import { computeFxPerformance } from "@/lib/fx";
 import DatePickerEs from "./DatePickerEs";
+import InvestmentsSection from "./InvestmentsSection";
 import { usePrivacyDigits, usePrivacyMode } from "@/lib/privacy";
 import {
   formatShortDateEs,
@@ -754,9 +755,9 @@ export default function AccountsTab({
               },
               {
                 key: "investment",
-                label: "Inversión",
+                label: "Inversión / GBM",
                 count: accounts.filter((a) => a.type === "investment").length,
-                alwaysShow: false,
+                alwaysShow: true,
               },
               {
                 key: "crypto",
@@ -1347,6 +1348,9 @@ export default function AccountsTab({
           })}
         </div>
       )}
+
+      {/* GBM+ / Investments & Dividends Portfolio */}
+      <InvestmentsSection accounts={accounts} onRefreshAccounts={onRefresh} />
 
       {/* Saved External Accounts */}
       <div className="rounded-3xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 shadow-sm dark:shadow-none p-5 space-y-4">

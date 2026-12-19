@@ -27,7 +27,15 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { AuthUser } from "@/lib/auth";
-import { Account, Category, DashboardData, ExternalAccount, Transaction, TxType } from "@/types/finance";
+import {
+  Account,
+  Category,
+  DashboardData,
+  ExternalAccount,
+  InvestmentSummary,
+  Transaction,
+  TxType,
+} from "@/types/finance";
 import {
   formatDateEs,
   formatMoney,
@@ -64,6 +72,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [externalAccounts, setExternalAccounts] = useState<ExternalAccount[]>([]);
+  const [investmentSummary, setInvestmentSummary] = useState<InvestmentSummary | null>(null);
+  const [investmentCount, setInvestmentCount] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [search, setSearch] = useState("");
@@ -83,10 +93,11 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [collectingLoading, setCollectingLoading] = useState(false);
 
   const fetchAll = useCallback(async () => {
-    const [dashRes, accRes, extRes, catRes, txRes] = await Promise.all([
+    const [dashRes, accRes, extRes, invRes, catRes, txRes] = await Promise.all([
       fetch(`/api/dashboard?month=${encodeURIComponent(month)}`),
       fetch("/api/accounts"),
       fetch("/api/external-accounts"),
+      fetch("/api/investments"),
       fetch("/api/categories"),
       fetch(
         `/api/transactions?month=${encodeURIComponent(month)}&type=${encodeURIComponent(
@@ -102,15 +113,16 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       return null;
     }
 
-    const [dashData, accData, extData, catData, txData] = await Promise.all([
+    const [dashData, accData, extData, invData, catData, txData] = await Promise.all([
       dashRes.json(),
       accRes.json(),
       extRes.ok ? extRes.json() : Promise.resolve({ externalAccounts: [] }),
+      invRes.ok ? invRes.json() : Promise.resolve({ positions: [], summary: null }),
       catRes.json(),
       txRes.json(),
     ]);
 
-    return { dashData, accData, extData, catData, txData };
+    return { dashData, accData, extData, invData, catData, txData };
   }, [month, filterType, filterReimbursable, search]);
 
   const loadData = useCallback(async () => {
@@ -121,6 +133,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       setDashboard(res.dashData);
       setAccounts(res.accData.accounts || []);
       setExternalAccounts(res.extData.externalAccounts || []);
+      setInvestmentSummary(res.invData.summary || null);
+      setInvestmentCount((res.invData.positions || []).length);
       setCategories(res.catData.categories || []);
       setTransactions(res.txData.transactions || []);
     } finally {
@@ -136,6 +150,8 @@ export default function FinanceApp({ user }: FinanceAppProps) {
         setDashboard(res.dashData);
         setAccounts(res.accData.accounts || []);
         setExternalAccounts(res.extData.externalAccounts || []);
+        setInvestmentSummary(res.invData.summary || null);
+        setInvestmentCount((res.invData.positions || []).length);
         setCategories(res.catData.categories || []);
         setTransactions(res.txData.transactions || []);
       })
@@ -1250,6 +1266,77 @@ export default function FinanceApp({ user }: FinanceAppProps) {
                       </div>
                     );
                   })()}
+
+                  {/* GBM+ / Inversiones y Dividendos Summary */}
+                  {investmentSummary &&
+                    (investmentCount > 0 || investmentSummary.allTimeDividendsMxnCents > 0) && (
+                      <div className="rounded-3xl bg-gradient-to-r from-indigo-500/10 via-white to-white dark:from-indigo-500/10 dark:via-slate-900/90 dark:to-slate-900/90 border border-indigo-500/25 shadow-sm dark:shadow-none p-5 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <TrendingUp className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                            <div>
+                              <h3 className="font-semibold text-slate-900 dark:text-white">
+                                Inversiones y Dividendos (GBM+)
+                              </h3>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {investmentCount} emisora(s) en portafolio
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setTab("accounts")}
+                            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline self-start sm:self-center cursor-pointer"
+                          >
+                            Ver portafolio y dividendos →
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Portafolio
+                            </p>
+                            <p className="text-sm sm:text-base font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                              {formatMoney(
+                                investmentSummary.totalCurrentMxnCents,
+                                "MXN",
+                                privacyMode,
+                                privacyDigits
+                              )}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Plusvalía
+                            </p>
+                            <p
+                              className={`text-sm sm:text-base font-bold font-mono mt-0.5 ${
+                                investmentSummary.totalPnlMxnCents >= 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {investmentSummary.totalPnlMxnCents >= 0 ? "+" : ""}
+                              {investmentSummary.totalPnlPct.toFixed(2)}%
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Divid. año
+                            </p>
+                            <p className="text-sm sm:text-base font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+                              +
+                              {formatMoney(
+                                investmentSummary.yearDividendsMxnCents,
+                                "MXN",
+                                privacyMode,
+                                privacyDigits
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                   {/* Active MSI Tracker */}
                   {dashboard.activeMsi && dashboard.activeMsi.length > 0 && (

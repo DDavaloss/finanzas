@@ -1,0 +1,339 @@
+import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { getCurrentMonthPrefix, getTodayIso } from "@/lib/format";
+import { InvestmentDividend, InvestmentPosition, InvestmentSummary } from "@/types/finance";
+
+const VALID_ASSET_TYPES = new Set(["stock", "etf", "fibra", "smart_cash", "bond", "other"]);
+
+function syncInvestmentAccountBalance(db: ReturnType<typeof getDb>, accountId: number) {
+  const acc = db
+    .prepare("SELECT id, currency, exchange_rate FROM accounts WHERE id = ?")
+    .get(accountId) as { id: number; currency: string; exchange_rate: number } | undefined;
+  if (!acc) return;
+
+  const positions = db
+    .prepare(
+      "SELECT shares, current_price_cents, currency FROM investment_positions WHERE account_id = ?"
+    )
+    .all(accountId) as Array<{ shares: number; current_price_cents: number; currency: string }>;
+
+  if (positions.length === 0) return;
+
+  const totalCents = positions.reduce((sum, p) => {
+    return sum + Math.round(p.shares * p.current_price_cents);
+  }, 0);
+
+  db.prepare("UPDATE accounts SET balance_cents = ? WHERE id = ?").run(totalCents, accountId);
+}
+
+export async function GET() {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+
+  const db = getDb();
+  const positions = db
+    .prepare(
+      `SELECT p.*, a.name as account_name, a.institution as account_institution,
+              a.currency as account_currency, a.exchange_rate as account_exchange_rate
+       FROM investment_positions p
+       JOIN accounts a ON a.id = p.account_id
+       WHERE a.is_archived = 0
+       ORDER BY (p.shares * p.current_price_cents) DESC, p.id DESC`
+    )
+    .all() as InvestmentPosition[];
+
+  const dividends = db
+    .prepare(
+      `SELECT d.*, a.name as account_name
+       FROM investment_dividends d
+       JOIN accounts a ON a.id = d.account_id
+       ORDER BY d.pay_date DESC, d.id DESC
+       LIMIT 100`
+    )
+    .all() as InvestmentDividend[];
+
+  const currentMonth = getCurrentMonthPrefix();
+  const currentYear = getTodayIso().slice(0, 4);
+
+  // Build quick fx lookup from accounts for USD/other currencies
+  const fxLookup = new Map<string, number>([["MXN", 1]]);
+  const accFx = db
+    .prepare("SELECT currency, exchange_rate FROM accounts WHERE is_archived = 0 AND exchange_rate > 0")
+    .all() as Array<{ currency: string; exchange_rate: number }>;
+  for (const row of accFx) {
+    if (!fxLookup.has(row.currency.toUpperCase())) {
+      fxLookup.set(row.currency.toUpperCase(), row.exchange_rate);
+    }
+  }
+  const toMxnRate = (cur: string, fallbackAccRate?: number) => {
+    const c = (cur || "MXN").toUpperCase();
+    if (c === "MXN") return 1;
+    if (fxLookup.has(c)) return fxLookup.get(c)!;
+    return fallbackAccRate && fallbackAccRate > 0 ? fallbackAccRate : 1;
+  };
+
+  let totalCurrentMxnCents = 0;
+  let totalCostMxnCents = 0;
+  let estimatedAnnualDividendsMxnCents = 0;
+
+  for (const pos of positions) {
+    const fx = toMxnRate(pos.currency, pos.account_exchange_rate);
+    const curValMxn = Math.round(pos.shares * pos.current_price_cents * fx);
+    const costValMxn = Math.round(pos.shares * pos.avg_cost_cents * fx);
+    totalCurrentMxnCents += curValMxn;
+    totalCostMxnCents += costValMxn;
+    if (pos.annual_dividend_yield > 0) {
+      estimatedAnnualDividendsMxnCents += Math.round(
+        curValMxn * (pos.annual_dividend_yield / 100)
+      );
+    }
+  }
+
+  let monthDividendsMxnCents = 0;
+  let yearDividendsMxnCents = 0;
+  let allTimeDividendsMxnCents = 0;
+
+  for (const div of dividends) {
+    const fx = toMxnRate(div.currency);
+    const netMxn = Math.round(div.net_amount_cents * fx);
+    allTimeDividendsMxnCents += netMxn;
+    if (div.pay_date.startsWith(currentYear)) {
+      yearDividendsMxnCents += netMxn;
+    }
+    if (div.pay_date.startsWith(currentMonth)) {
+      monthDividendsMxnCents += netMxn;
+    }
+  }
+
+  const totalPnlMxnCents = totalCurrentMxnCents - totalCostMxnCents;
+  const totalPnlPct = totalCostMxnCents > 0 ? (totalPnlMxnCents / totalCostMxnCents) * 100 : 0;
+
+  const summary: InvestmentSummary = {
+    totalCurrentMxnCents,
+    totalCostMxnCents,
+    totalPnlMxnCents,
+    totalPnlPct,
+    monthDividendsMxnCents,
+    yearDividendsMxnCents,
+    allTimeDividendsMxnCents,
+    estimatedAnnualDividendsMxnCents,
+  };
+
+  return NextResponse.json({ positions, dividends, summary });
+}
+
+export async function POST(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+
+  let body: {
+    accountId?: number;
+    ticker?: string;
+    name?: string;
+    assetType?: string;
+    currency?: string;
+    shares?: number | string;
+    avgCost?: number | string;
+    currentPrice?: number | string;
+    annualDividendYield?: number | string;
+    acquiredDate?: string;
+    syncAccountBalance?: boolean;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Solicitud inválida" }, { status: 400 });
+  }
+
+  const accountId = Number(body.accountId);
+  const ticker = (body.ticker || "").trim().toUpperCase().slice(0, 20);
+  const name = (body.name || "").trim().slice(0, 80);
+  const assetType =
+    body.assetType && VALID_ASSET_TYPES.has(body.assetType) ? body.assetType : "etf";
+  const currency = (body.currency || "MXN").trim().toUpperCase().slice(0, 6);
+  const shares = Number(body.shares);
+  const avgCost = Number(body.avgCost);
+  const currentPrice =
+    body.currentPrice !== undefined && String(body.currentPrice).trim() !== ""
+      ? Number(body.currentPrice)
+      : avgCost;
+  const annualDividendYield = Math.max(0, Math.min(200, Number(body.annualDividendYield) || 0));
+  const acquiredDate =
+    body.acquiredDate && /^\d{4}-\d{2}-\d{2}$/.test(body.acquiredDate.trim())
+      ? body.acquiredDate.trim()
+      : "";
+
+  if (!Number.isInteger(accountId) || accountId <= 0) {
+    return NextResponse.json({ error: "Selecciona una cuenta de inversión válida." }, { status: 400 });
+  }
+  if (!ticker) {
+    return NextResponse.json({ error: "Ingresa el ticker o emisora (ej. VOO, FMTY14)." }, { status: 400 });
+  }
+  if (!Number.isFinite(shares) || shares <= 0) {
+    return NextResponse.json({ error: "La cantidad de títulos debe ser mayor a 0." }, { status: 400 });
+  }
+  if (!Number.isFinite(avgCost) || avgCost < 0) {
+    return NextResponse.json({ error: "El precio promedio de compra no es válido." }, { status: 400 });
+  }
+  if (!Number.isFinite(currentPrice) || currentPrice < 0) {
+    return NextResponse.json({ error: "El precio actual no es válido." }, { status: 400 });
+  }
+
+  const db = getDb();
+  const acc = db.prepare("SELECT id FROM accounts WHERE id = ?").get(accountId);
+  if (!acc) {
+    return NextResponse.json({ error: "Cuenta no encontrada." }, { status: 404 });
+  }
+
+  const nowIso = new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO investment_positions (
+        account_id, ticker, name, asset_type, currency, shares,
+        avg_cost_cents, current_price_cents, annual_dividend_yield, acquired_date, price_updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      accountId,
+      ticker,
+      name || ticker,
+      assetType,
+      currency,
+      shares,
+      Math.round(avgCost * 100),
+      Math.round(currentPrice * 100),
+      annualDividendYield,
+      acquiredDate,
+      nowIso
+    );
+
+  if (body.syncAccountBalance) {
+    syncInvestmentAccountBalance(db, accountId);
+  }
+
+  const created = db
+    .prepare("SELECT * FROM investment_positions WHERE id = ?")
+    .get(Number(result.lastInsertRowid));
+  return NextResponse.json({ position: created }, { status: 201 });
+}
+
+export async function PATCH(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+
+  let body: {
+    id?: number;
+    ticker?: string;
+    name?: string;
+    assetType?: string;
+    currency?: string;
+    shares?: number | string;
+    avgCost?: number | string;
+    currentPrice?: number | string;
+    annualDividendYield?: number | string;
+    acquiredDate?: string;
+    syncAccountBalance?: boolean;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Solicitud inválida" }, { status: 400 });
+  }
+
+  const id = Number(body.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return NextResponse.json({ error: "ID de posición inválido." }, { status: 400 });
+  }
+
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM investment_positions WHERE id = ?")
+    .get(id) as InvestmentPosition | undefined;
+  if (!existing) {
+    return NextResponse.json({ error: "Posición no encontrada." }, { status: 404 });
+  }
+
+  const ticker =
+    body.ticker !== undefined
+      ? body.ticker.trim().toUpperCase().slice(0, 20) || existing.ticker
+      : existing.ticker;
+  const name =
+    body.name !== undefined ? body.name.trim().slice(0, 80) : existing.name;
+  const assetType =
+    body.assetType && VALID_ASSET_TYPES.has(body.assetType)
+      ? body.assetType
+      : existing.asset_type;
+  const currency =
+    body.currency !== undefined
+      ? body.currency.trim().toUpperCase().slice(0, 6) || existing.currency
+      : existing.currency;
+  const shares =
+    body.shares !== undefined && Number(body.shares) > 0
+      ? Number(body.shares)
+      : existing.shares;
+  const avgCostCents =
+    body.avgCost !== undefined && Number.isFinite(Number(body.avgCost))
+      ? Math.max(0, Math.round(Number(body.avgCost) * 100))
+      : existing.avg_cost_cents;
+  const currentPriceCents =
+    body.currentPrice !== undefined && Number.isFinite(Number(body.currentPrice))
+      ? Math.max(0, Math.round(Number(body.currentPrice) * 100))
+      : existing.current_price_cents;
+  const annualDividendYield =
+    body.annualDividendYield !== undefined && Number.isFinite(Number(body.annualDividendYield))
+      ? Math.max(0, Math.min(200, Number(body.annualDividendYield)))
+      : existing.annual_dividend_yield;
+  const acquiredDate =
+    body.acquiredDate !== undefined
+      ? /^\d{4}-\d{2}-\d{2}$/.test(body.acquiredDate.trim())
+        ? body.acquiredDate.trim()
+        : ""
+      : existing.acquired_date;
+
+  db.prepare(
+    `UPDATE investment_positions
+     SET ticker = ?, name = ?, asset_type = ?, currency = ?, shares = ?,
+         avg_cost_cents = ?, current_price_cents = ?, annual_dividend_yield = ?,
+         acquired_date = ?, price_updated_at = ?
+     WHERE id = ?`
+  ).run(
+    ticker,
+    name,
+    assetType,
+    currency,
+    shares,
+    avgCostCents,
+    currentPriceCents,
+    annualDividendYield,
+    acquiredDate,
+    new Date().toISOString(),
+    id
+  );
+
+  if (body.syncAccountBalance) {
+    syncInvestmentAccountBalance(db, existing.account_id);
+  }
+
+  const updated = db.prepare("SELECT * FROM investment_positions WHERE id = ?").get(id);
+  return NextResponse.json({ position: updated });
+}
+
+export async function DELETE(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+
+  const url = new URL(req.url);
+  const id = Number(url.searchParams.get("id"));
+  if (!Number.isInteger(id) || id <= 0) {
+    return NextResponse.json({ error: "ID inválido" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const res = db.prepare("DELETE FROM investment_positions WHERE id = ?").run(id);
+  if (res.changes === 0) {
+    return NextResponse.json({ error: "Posición no encontrada" }, { status: 404 });
+  }
+
+  return NextResponse.json({ ok: true });
+}

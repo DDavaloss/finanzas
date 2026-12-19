@@ -16,6 +16,10 @@ export const BANK_COLOR_RULES: Array<{ pattern: RegExp; color: string }> = [
   { pattern: /\b(azteca|banco\s*azteca)\b/i, color: "#006341" },
   { pattern: /\bbancoppel\b/i, color: "#0055A5" },
   { pattern: /\b(hey|hey\s*banco)\b/i, color: "#111827" },
+  { pattern: /\b(gbm|gbm\+|smart\s*cash)\b/i, color: "#141414" },
+  { pattern: /\b(cetes|cetesdirecto)\b/i, color: "#8B1C3D" },
+  { pattern: /\bfintual\b/i, color: "#005AD6" },
+  { pattern: /\bkuspit\b/i, color: "#1E3A8A" },
 ];
 
 export function detectBankColor(institution: string, fallbackName = ""): string | null {
