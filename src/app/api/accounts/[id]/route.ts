@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, verifyPassword, verifyTotpCode } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { getMexicoTodayIso } from "@/lib/yield-accrual";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
@@ -41,6 +42,8 @@ export async function PATCH(
     statementReadyDays?: number | null;
     statementCheckedCycle?: string;
     annualRate?: number;
+    autoYield?: boolean;
+    lastYieldDate?: string;
     exchangeRate?: number;
     acquiredDate?: string;
     purchaseExchangeRate?: number;
@@ -179,6 +182,23 @@ export async function PATCH(
     body.annualRate !== undefined && Number.isFinite(Number(body.annualRate))
       ? Math.max(0, Math.min(200, Number(body.annualRate)))
       : (existing.annual_rate as number);
+  const autoYield =
+    type === "credit" || annualRate <= 0
+      ? 0
+      : body.autoYield !== undefined
+      ? body.autoYield
+        ? 1
+        : 0
+      : Number(existing.auto_yield || 0);
+  const existingLastYieldDate = String(existing.last_yield_date || "");
+  const requestedLastYieldDate =
+    body.lastYieldDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(body.lastYieldDate.trim())
+      ? body.lastYieldDate.trim()
+      : null;
+  const lastYieldDate =
+    autoYield === 1
+      ? requestedLastYieldDate || existingLastYieldDate || getMexicoTodayIso()
+      : requestedLastYieldDate || existingLastYieldDate;
   const exchangeRate =
     currency === "MXN"
       ? 1
@@ -265,7 +285,7 @@ export async function PATCH(
       `UPDATE accounts
        SET name = ?, type = ?, institution = ?, last4 = ?, currency = ?, balance_cents = ?, credit_limit_cents = ?,
            cutoff_day = ?, payment_day = ?, statement_ready_days = ?, statement_checked_cycle = ?,
-           annual_rate = ?, exchange_rate = ?, acquired_date = ?, purchase_exchange_rate = ?, fx_updated_at = ?,
+           annual_rate = ?, auto_yield = ?, last_yield_date = ?, exchange_rate = ?, acquired_date = ?, purchase_exchange_rate = ?, fx_updated_at = ?,
            annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
            clabe = ?, account_number = ?, client_number = ?, bank_username = ?, branch_office = ?, card_image = ?,
            color = ?, is_archived = ?
@@ -283,6 +303,8 @@ export async function PATCH(
       statementReadyDays,
       statementCheckedCycle,
       annualRate,
+      autoYield,
+      lastYieldDate,
       exchangeRate,
       acquiredDate,
       purchaseExchangeRate,

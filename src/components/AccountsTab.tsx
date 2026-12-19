@@ -176,6 +176,8 @@ export default function AccountsTab({
   const [purchaseExchangeRate, setPurchaseExchangeRate] = useState("");
   const [histFxLoading, setHistFxLoading] = useState(false);
   const [annualRate, setAnnualRate] = useState("");
+  const [autoYield, setAutoYield] = useState(true);
+  const [lastYieldDate, setLastYieldDate] = useState("");
   const [minBalance, setMinBalance] = useState("");
   const [balance, setBalance] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
@@ -307,6 +309,8 @@ export default function AccountsTab({
     setAcquiredDate("");
     setPurchaseExchangeRate("");
     setAnnualRate("");
+    setAutoYield(true);
+    setLastYieldDate("");
     setMinBalance("");
     setBalance("");
     setCreditLimit("");
@@ -353,6 +357,8 @@ export default function AccountsTab({
       acc.purchase_exchange_rate > 0 ? String(acc.purchase_exchange_rate) : ""
     );
     setAnnualRate(acc.annual_rate > 0 ? String(acc.annual_rate) : "");
+    setAutoYield(acc.auto_yield === 1);
+    setLastYieldDate(acc.last_yield_date || "");
     setMinBalance(acc.min_balance_cents > 0 ? (acc.min_balance_cents / 100).toFixed(2) : "");
     setBalance((acc.balance_cents / 100).toFixed(2));
     setCreditLimit(
@@ -499,6 +505,12 @@ export default function AccountsTab({
           type === "savings" || type === "investment" || type === "debit"
             ? Number(annualRate) || 0
             : 0,
+        autoYield:
+          type === "savings" || type === "investment" || type === "debit"
+            ? autoYield && (Number(annualRate) || 0) > 0
+            : false,
+        lastYieldDate:
+          type !== "credit" && autoYield && lastYieldDate ? lastYieldDate : undefined,
         minBalance: type !== "credit" && minBalance ? Number(minBalance) || 0 : 0,
         balance: balance === "" ? 0 : Number(balance),
         creditLimit: type === "credit" ? Number(creditLimit) || 0 : 0,
@@ -1266,21 +1278,47 @@ export default function AccountsTab({
 
                   {accYield && (
                     <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                           <Sparkles className="w-3.5 h-3.5" /> {acc.annual_rate}% Anual
                         </span>
-                        {accYield.dailyCents >= 1 && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => handleAbonarDia(acc, accYield.dailyCents)}
-                            disabled={aboningId === acc.id}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            onClick={async () => {
+                              await fetch(`/api/accounts/${acc.id}`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ autoYield: acc.auto_yield !== 1 }),
+                              });
+                              onRefresh();
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer ${
+                              acc.auto_yield === 1
+                                ? "bg-emerald-500 text-slate-950"
+                                : "bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                            }`}
+                            title="Activa o desactiva el abono automático diario de interés compuesto"
                           >
-                            {aboningId === acc.id ? "Abonando..." : "+ Abonar día"}
+                            {acc.auto_yield === 1 ? "Auto diario ✓" : "Activar auto diario"}
                           </button>
-                        )}
+                          {accYield.dailyCents >= 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleAbonarDia(acc, accYield.dailyCents)}
+                              disabled={aboningId === acc.id}
+                              className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              {aboningId === acc.id ? "Abonando..." : "+ Abonar día"}
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      {acc.auto_yield === 1 && acc.last_yield_date && (
+                        <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">
+                          Último abono automático: <strong>{formatDateEs(acc.last_yield_date)}</strong>
+                        </p>
+                      )}
                       <div className="grid grid-cols-3 gap-2 text-[11px]">
                         <div>
                           <p className="text-slate-500 dark:text-slate-400">Diario</p>
@@ -2157,25 +2195,56 @@ export default function AccountsTab({
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-sm"
                   />
                   {previewYield.annualCents > 0 && (
-                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">Diario</span>
-                        <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                          +{formatMoney(previewYield.dailyCents, effectiveCurrency)}
-                        </span>
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Diario</span>
+                          <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
+                            +{formatMoney(previewYield.dailyCents, effectiveCurrency)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Mensual</span>
+                          <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
+                            +{formatMoney(previewYield.monthlyCents, effectiveCurrency)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Anual</span>
+                          <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
+                            +{formatMoney(previewYield.annualCents, effectiveCurrency)}
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">Mensual</span>
-                        <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                          +{formatMoney(previewYield.monthlyCents, effectiveCurrency)}
+                      <label className="flex items-start gap-2 text-xs text-emerald-800 dark:text-emerald-200 cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={autoYield}
+                          onChange={(e) => setAutoYield(e.target.checked)}
+                          className="mt-0.5 rounded border-emerald-300 dark:border-emerald-700 text-emerald-500"
+                        />
+                        <span>
+                          <strong>Sumar rendimiento diario en automático</strong> (interés compuesto
+                          diario al saldo y registro en Movimientos, 1 vez al día sin duplicar).
                         </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">Anual</span>
-                        <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                          +{formatMoney(previewYield.annualCents, effectiveCurrency)}
-                        </span>
-                      </div>
+                      </label>
+                      {autoYield && (
+                        <div className="pt-1">
+                          <label className="block text-[11px] text-emerald-800/80 dark:text-emerald-200/80 mb-1">
+                            Contar rendimiento desde / último abono (opcional)
+                          </label>
+                          <DatePickerEs
+                            value={lastYieldDate}
+                            onChange={setLastYieldDate}
+                            align="left"
+                            placeholder="Hoy (predeterminado)"
+                          />
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                            Si eliges una fecha anterior, al guardar y recargar se acreditarán en
+                            automático los días transcurridos.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

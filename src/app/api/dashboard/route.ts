@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { calculateYieldCents, getCurrentMonthPrefix } from "@/lib/format";
+import { applyDailyYieldAccrual } from "@/lib/yield-accrual";
 
 export async function GET(req: Request) {
   const user = await getSessionUser();
@@ -13,6 +14,7 @@ export async function GET(req: Request) {
     monthParam && /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : getCurrentMonthPrefix();
 
   const db = getDb();
+  applyDailyYieldAccrual(db);
 
   const accounts = db
     .prepare("SELECT * FROM accounts WHERE is_archived = 0 ORDER BY sort_order ASC, id ASC")

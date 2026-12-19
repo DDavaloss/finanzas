@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { parseMoneyToCents } from "@/lib/format";
+import { applyDailyYieldAccrual, getMexicoTodayIso } from "@/lib/yield-accrual";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
@@ -16,6 +17,7 @@ export async function GET(req: Request) {
   const includeArchived = url.searchParams.get("archived") === "1";
 
   const db = getDb();
+  applyDailyYieldAccrual(db);
   const rows = db
     .prepare(
       `SELECT * FROM accounts ${
@@ -43,6 +45,8 @@ export async function POST(req: Request) {
     paymentDay?: number | null;
     statementReadyDays?: number | null;
     annualRate?: string | number;
+    autoYield?: boolean;
+    lastYieldDate?: string;
     exchangeRate?: string | number;
     acquiredDate?: string;
     purchaseExchangeRate?: string | number;
@@ -147,6 +151,14 @@ export async function POST(req: Request) {
     type !== "credit" && body.minBalance !== undefined && Number(body.minBalance) > 0
       ? Math.round(Number(body.minBalance) * 100)
       : 0;
+  const autoYield =
+    type !== "credit" && annualRate > 0 && body.autoYield === true ? 1 : 0;
+  const lastYieldDate =
+    autoYield === 1
+      ? body.lastYieldDate && /^\d{4}-\d{2}-\d{2}$/.test(body.lastYieldDate.trim())
+        ? body.lastYieldDate.trim()
+        : getMexicoTodayIso()
+      : "";
   const accountRole =
     body.accountRole && VALID_ROLES.has(body.accountRole) ? body.accountRole : "general";
   const acquiredDate =
@@ -179,11 +191,11 @@ export async function POST(req: Request) {
     .prepare(
       `INSERT INTO accounts (
         name, type, institution, last4, currency, balance_cents, credit_limit_cents,
-        cutoff_day, payment_day, statement_ready_days, annual_rate, exchange_rate,
+        cutoff_day, payment_day, statement_ready_days, annual_rate, auto_yield, last_yield_date, exchange_rate,
         acquired_date, purchase_exchange_rate, fx_updated_at,
         annual_fee_cents, annual_fee_month, min_balance_cents, account_role,
         sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -197,6 +209,8 @@ export async function POST(req: Request) {
       paymentDay,
       statementReadyDays,
       annualRate,
+      autoYield,
+      lastYieldDate,
       exchangeRate,
       acquiredDate,
       purchaseExchangeRate,

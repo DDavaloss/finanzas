@@ -62,6 +62,8 @@ export interface Account {
   statement_ready_days: number | null;
   statement_checked_cycle: string;
   annual_rate: number;
+  auto_yield: number;
+  last_yield_date: string;
   exchange_rate: number;
   acquired_date: string;
   purchase_exchange_rate: number;

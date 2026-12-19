@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 10;
+const CURRENT_SCHEMA_VERSION = 11;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -105,6 +105,8 @@ function initSchema(db: Database.Database) {
       statement_ready_days INTEGER,
       statement_checked_cycle TEXT NOT NULL DEFAULT '',
       annual_rate REAL NOT NULL DEFAULT 0,
+      auto_yield INTEGER NOT NULL DEFAULT 0,
+      last_yield_date TEXT NOT NULL DEFAULT '',
       exchange_rate REAL NOT NULL DEFAULT 1,
       acquired_date TEXT NOT NULL DEFAULT '',
       purchase_exchange_rate REAL NOT NULL DEFAULT 0,
@@ -274,6 +276,12 @@ function runMigrations(db: Database.Database) {
   }
   if (!hasAccCol("fx_updated_at")) {
     db.exec("ALTER TABLE accounts ADD COLUMN fx_updated_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("auto_yield")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN auto_yield INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!hasAccCol("last_yield_date")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN last_yield_date TEXT NOT NULL DEFAULT ''");
   }
 
   db.exec(`
