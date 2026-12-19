@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CreditCard,
   Landmark,
@@ -28,6 +28,7 @@ import {
   ImagePlus,
   LockKeyhole,
   GripVertical,
+  ArchiveRestore,
 } from "lucide-react";
 import { Account, AccountRole, AccountType, ExternalAccount } from "@/types/finance";
 import {
@@ -79,7 +80,7 @@ const ROLE_LABELS: Record<AccountRole, string> = {
   yield: "SOFIPO",
 };
 
-const CLABE_REQUIRED_TYPES = new Set<AccountType>(["debit", "credit", "investment"]);
+const CLABE_REQUIRED_TYPES = new Set<AccountType>(["debit", "credit"]);
 const PRESET_CURRENCIES = ["MXN", "USD", "EUR", "CAD", "GBP", "JPY", "CHF", "USDT", "BTC", "ETH"];
 const COLORS = [
   "#00529B",
@@ -217,7 +218,24 @@ export default function AccountsTab({
   const [extCardRef, setExtCardRef] = useState("");
   const [extLoading, setExtLoading] = useState(false);
   const [extError, setExtError] = useState<string | null>(null);
+  const [archivedAccounts, setArchivedAccounts] = useState<Account[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/accounts?archived=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const list = (data.accounts || []) as Account[];
+        setArchivedAccounts(list.filter((a) => a.is_archived === 1));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [accounts]);
 
   const effectiveCurrency =
     currencyChoice === "OTHER"
@@ -527,9 +545,40 @@ export default function AccountsTab({
     }
   }
 
-  async function handleDelete(id: number, accName: string) {
-    if (!confirm(`¿Eliminar o archivar "${accName}"?`)) return;
-    await fetch(`/api/accounts/${id}`, { method: "DELETE" });
+  async function handleDelete(acc: Account) {
+    const hasBalance = acc.balance_cents !== 0;
+    const balanceLabel = formatMoney(acc.balance_cents, acc.currency);
+    const msg = hasBalance
+      ? `⚠️ "${acc.name}" tiene ${acc.type === "credit" ? "una deuda" : "un saldo"} de ${balanceLabel}.\n\nNo se borrará definitivamente: se moverá a "Cuentas archivadas" y podrás restaurarla cuando quieras.\n\n¿Archivar "${acc.name}"?`
+      : `¿Eliminar o archivar "${acc.name}"?\n\nSi tiene movimientos o inversiones, se moverá a "Cuentas archivadas" para que puedas restaurarla.`;
+    if (!confirm(msg)) return;
+    await fetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
+    onRefresh();
+  }
+
+  async function handleRestoreAccount(acc: Account) {
+    await fetch(`/api/accounts/${acc.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isArchived: false }),
+    });
+    onRefresh();
+  }
+
+  async function handleForceDeleteAccount(acc: Account) {
+    if (
+      !confirm(
+        `¿Eliminar DEFINITIVAMENTE "${acc.name}"? Esta acción no se puede deshacer (solo funciona si no tiene movimientos).`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/accounts/${acc.id}?force=1`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "No se pudo eliminar definitivamente.");
+      return;
+    }
     onRefresh();
   }
 
@@ -950,7 +999,7 @@ export default function AccountsTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDelete(acc.id, acc.name)}
+                      onClick={() => handleDelete(acc)}
                       className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
                       title="Eliminar o archivar"
                     >
@@ -1511,6 +1560,68 @@ export default function AccountsTab({
         )}
       </div>
 
+      {/* Archived Accounts */}
+      {archivedAccounts.length > 0 && (
+        <div className="rounded-3xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800/80 p-4 space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <ArchiveRestore className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                Cuentas archivadas ({archivedAccounts.length})
+              </span>
+            </div>
+            {showArchived ? (
+              <ChevronUp className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            )}
+          </button>
+
+          {showArchived && (
+            <div className="space-y-2 pt-1">
+              {archivedAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      {acc.name}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                      {acc.institution || TYPE_LABELS[acc.type]} ·{" "}
+                      {formatMoney(acc.balance_cents, acc.currency, privacyMode, privacyDigits)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreAccount(acc)}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <ArchiveRestore className="w-3.5 h-3.5" />
+                      Restaurar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleForceDeleteAccount(acc)}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                      title="Eliminar definitivamente (solo sin movimientos)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/75 backdrop-blur-sm p-0 sm:p-4">
           <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 max-h-[92vh] overflow-y-auto shadow-2xl">
@@ -1759,19 +1870,25 @@ export default function AccountsTab({
                   )}
                 </div>
 
-                {type === "savings" && (
+                {(type === "savings" || type === "investment") && (
                   <div className="space-y-1.5">
                     {accountsWithClabe.length > 0 && canEditClabeField && (
                       <div>
                         <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                          Vincular CLABE de otra cuenta (opcional)
+                          {type === "investment"
+                            ? "Vincular CLABE de tu cuenta principal (opcional)"
+                            : "Vincular CLABE de otra cuenta (opcional)"}
                         </label>
                         <select
                           value={accountsWithClabe.find((a) => a.clabe === clabe)?.clabe ?? ""}
                           onChange={(e) => setClabe(e.target.value)}
                           className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white text-xs"
                         >
-                          <option value="">Sin vincular / Escribir manualmente</option>
+                          <option value="">
+                            {type === "investment"
+                              ? "Usar CLABE propia de Trading MX / Dejar vacía"
+                              : "Sin vincular / Escribir manualmente"}
+                          </option>
                           {accountsWithClabe.map((a) => (
                             <option key={a.id} value={a.clabe}>
                               {a.name}
@@ -1782,10 +1899,23 @@ export default function AccountsTab({
                         </select>
                       </div>
                     )}
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      En Ahorro / SOFIPO la CLABE es opcional; puedes dejarla vacía o vincular la
-                      de otra cuenta.
-                    </p>
+                    {type === "investment" ? (
+                      <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/20 text-[11px] text-sky-800 dark:text-sky-200 leading-relaxed">
+                        <strong>Tip GBM+ / Trading MX:</strong> Puedes vincular la CLABE de tu
+                        cuenta principal (Smart Cash) o escribir abajo la{" "}
+                        <strong>CLABE propia</strong> de tu estrategia de Trading MX. Si transfieres
+                        por SPEI directo a la CLABE propia de Trading MX,{" "}
+                        <strong>
+                          el dinero cae directo ahí sin esperar el traspaso interno desde Smart Cash
+                        </strong>
+                        .
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        En Ahorro / SOFIPO la CLABE es opcional; puedes dejarla vacía o vincular la
+                        de otra cuenta.
+                      </p>
+                    )}
                   </div>
                 )}
 

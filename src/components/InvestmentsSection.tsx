@@ -12,6 +12,7 @@ import {
   Loader2,
   Sparkles,
   Building2,
+  Clock,
 } from "lucide-react";
 import {
   Account,
@@ -38,6 +39,27 @@ const ASSET_TYPE_LABELS: Record<InvestmentAssetType, string> = {
   other: "Otro",
 };
 
+function getBmvStatus(): { bmvOpen: boolean; smartCashOpen: boolean; cdmxTime: string } {
+  const now = new Date();
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Mexico_City",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const parts = fmt.formatToParts(now);
+  const weekday = parts.find((p) => p.type === "weekday")?.value || "Mon";
+  const hour = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  const totalMin = (hour === 24 ? 0 : hour) * 60 + minute;
+  const isWeekday = !["Sat", "Sun"].includes(weekday);
+  const bmvOpen = isWeekday && totalMin >= 7 * 60 + 30 && totalMin < 14 * 60;
+  const smartCashOpen = isWeekday && totalMin >= 7 * 60 + 30 && totalMin < 13 * 60;
+  const cdmxTime = `${String(hour === 24 ? 0 : hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return { bmvOpen, smartCashOpen, cdmxTime };
+}
+
 export default function InvestmentsSection({
   accounts,
   onRefreshAccounts,
@@ -51,6 +73,11 @@ export default function InvestmentsSection({
   const [loading, setLoading] = useState(true);
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [creatingGbm, setCreatingGbm] = useState(false);
+  const [bmvStatus, setBmvStatus] = useState<{
+    bmvOpen: boolean;
+    smartCashOpen: boolean;
+    cdmxTime: string;
+  } | null>(null);
 
   // Position modal
   const [showPosModal, setShowPosModal] = useState(false);
@@ -99,6 +126,7 @@ export default function InvestmentsSection({
       setPositions(data.positions || []);
       setDividends(data.dividends || []);
       setSummary(data.summary || null);
+      setBmvStatus(getBmvStatus());
     } finally {
       setLoading(false);
     }
@@ -376,6 +404,46 @@ export default function InvestmentsSection({
             Dividendo
           </button>
         </div>
+      </div>
+
+      {/* Compact BMV schedule, Smart Cash window & GBM commission strip */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-600 dark:text-slate-300">
+        {bmvStatus && (
+          <>
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  bmvStatus.bmvOpen ? "bg-emerald-500" : "bg-slate-400"
+                }`}
+              />
+              BMV {bmvStatus.bmvOpen ? "Abierta" : "Cerrada"}
+            </span>
+            <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+              <Clock className="w-3 h-3" />
+              {bmvStatus.cdmxTime} CDMX (L–V 07:30–14:00)
+            </span>
+            <span className="text-slate-500 dark:text-slate-400">
+              Traspaso Smart Cash:{" "}
+              <strong
+                className={
+                  bmvStatus.smartCashOpen
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-amber-600 dark:text-amber-400"
+                }
+              >
+                {bmvStatus.smartCashOpen ? "Disponible" : "Fuera de horario"}
+              </strong>{" "}
+              (L–V 07:30–13:00)
+            </span>
+          </>
+        )}
+        <span className="text-slate-500 dark:text-slate-400">
+          Comisión GBM Trading MX:{" "}
+          <strong className="font-mono text-slate-700 dark:text-slate-200">
+            0.25% + IVA (0.29%)
+          </strong>{" "}
+          en compra y venta
+        </span>
       </div>
 
       {loading ? (

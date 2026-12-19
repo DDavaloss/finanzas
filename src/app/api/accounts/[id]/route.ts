@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 
 const VALID_TYPES = new Set(["debit", "credit", "cash", "savings", "investment", "crypto"]);
 const VALID_ROLES = new Set(["general", "main", "bridge", "yield"]);
-const CLABE_REQUIRED_TYPES = new Set(["debit", "credit", "investment"]);
+const CLABE_REQUIRED_TYPES = new Set(["debit", "credit"]);
 const VALID_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 export async function PATCH(
@@ -319,7 +319,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const user = await getSessionUser();
@@ -331,12 +331,45 @@ export async function DELETE(
     return NextResponse.json({ error: "ID inválido" }, { status: 400 });
   }
 
+  const url = new URL(req.url);
+  const force = url.searchParams.get("force") === "1";
+
   const db = getDb();
+  const account = db
+    .prepare("SELECT id, balance_cents, is_archived FROM accounts WHERE id = ?")
+    .get(accountId) as { id: number; balance_cents: number; is_archived: number } | undefined;
+  if (!account) {
+    return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 404 });
+  }
+
   const txCount = db
     .prepare("SELECT COUNT(*) as c FROM transactions WHERE account_id = ? OR to_account_id = ?")
     .get(accountId, accountId) as { c: number };
+  const invPosCount = db
+    .prepare("SELECT COUNT(*) as c FROM investment_positions WHERE account_id = ?")
+    .get(accountId) as { c: number };
+  const invDivCount = db
+    .prepare("SELECT COUNT(*) as c FROM investment_dividends WHERE account_id = ?")
+    .get(accountId) as { c: number };
 
-  if (txCount.c > 0) {
+  const hasData =
+    txCount.c > 0 ||
+    account.balance_cents !== 0 ||
+    invPosCount.c > 0 ||
+    invDivCount.c > 0;
+
+  if (force) {
+    if (txCount.c > 0) {
+      return NextResponse.json(
+        { error: "No se puede eliminar definitivamente una cuenta con movimientos." },
+        { status: 400 }
+      );
+    }
+    db.prepare("DELETE FROM accounts WHERE id = ?").run(accountId);
+    return NextResponse.json({ ok: true, deleted: true });
+  }
+
+  if (hasData) {
     db.prepare("UPDATE accounts SET is_archived = 1 WHERE id = ?").run(accountId);
     return NextResponse.json({ ok: true, archived: true });
   }
