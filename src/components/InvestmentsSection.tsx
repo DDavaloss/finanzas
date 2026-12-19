@@ -190,9 +190,8 @@ export default function InvestmentsSection({
   }
 
   async function openNewMetal() {
-    const defaultAcc = gbmOrInvAccounts[0] || investmentAccounts[0] || accounts[0];
     setEditingPosId(null);
-    setPosAccountId(defaultAcc ? String(defaultAcc.id) : "");
+    setPosAccountId("physical");
     setTicker("XAU-G");
     setPosName("Lingote Oro 24k PAMP Suisse");
     setAssetType("other");
@@ -268,12 +267,14 @@ export default function InvestmentsSection({
     setPosError(null);
     try {
       const method = editingPosId ? "PATCH" : "POST";
+      const usePhysical = posAccountId === "physical";
       const res = await fetch("/api/investments", {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: editingPosId || undefined,
-          accountId: Number(posAccountId),
+          accountId: usePhysical ? 0 : Number(posAccountId),
+          usePhysicalAccount: usePhysical,
           ticker,
           name: posName,
           assetType,
@@ -286,7 +287,11 @@ export default function InvestmentsSection({
                 ? 0
                 : Number(avgCost)
               : Number(currentPrice),
-          annualDividendYield: dividendYield === "" ? 0 : Number(dividendYield),
+          annualDividendYield: isMetalCode(ticker)
+            ? 0
+            : dividendYield === ""
+            ? 0
+            : Number(dividendYield),
           acquiredDate,
           syncAccountBalance: syncBalance,
         }),
@@ -297,7 +302,7 @@ export default function InvestmentsSection({
       } else {
         setShowPosModal(false);
         await loadInvestments();
-        if (syncBalance) onRefreshAccounts();
+        if (syncBalance || usePhysical) onRefreshAccounts();
       }
     } catch {
       setPosError("Error de conexión.");
@@ -738,7 +743,13 @@ export default function InvestmentsSection({
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 dark:text-white">
-                {editingPosId ? "Editar posición" : "Nueva posición (GBM / Bolsa)"}
+                {editingPosId
+                  ? isMetalCode(ticker)
+                    ? "Editar metal físico"
+                    : "Editar posición"
+                  : isMetalCode(ticker)
+                  ? "Nuevo metal físico (Oro / Plata)"
+                  : "Nueva posición (GBM / Bolsa)"}
               </h3>
               <button
                 type="button"
@@ -752,7 +763,7 @@ export default function InvestmentsSection({
             <form onSubmit={handleSavePosition} className="space-y-3 text-sm">
               <div>
                 <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Cuenta de inversión
+                  {isMetalCode(ticker) ? "Ubicación / Cuenta" : "Cuenta de inversión"}
                 </label>
                 <select
                   required
@@ -760,6 +771,9 @@ export default function InvestmentsSection({
                   onChange={(e) => setPosAccountId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                 >
+                  {isMetalCode(ticker) && (
+                    <option value="physical">Físico / En casa (sin banco)</option>
+                  )}
                   {(investmentAccounts.length > 0 ? investmentAccounts : accounts).map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name} ({a.institution || a.type})
@@ -926,7 +940,7 @@ export default function InvestmentsSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className={`grid gap-2.5 ${isMetalCode(ticker) ? "grid-cols-1" : "grid-cols-2"}`}>
                 <div>
                   <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
                     Fecha de compra (opc.)
@@ -938,21 +952,23 @@ export default function InvestmentsSection({
                     placeholder="DD/MM/AAAA"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    Dividend Yield anual % (opc.)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    value={dividendYield}
-                    onChange={(e) => setDividendYield(e.target.value)}
-                    placeholder="Ej. 8.5 (FIBRA)"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
+                {!isMetalCode(ticker) && (
+                  <div>
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                      Dividend Yield anual % (opc.)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      value={dividendYield}
+                      onChange={(e) => setDividendYield(e.target.value)}
+                      placeholder="Ej. 8.5 (FIBRA)"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                    />
+                  </div>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -976,7 +992,13 @@ export default function InvestmentsSection({
                 disabled={posSaving}
                 className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
               >
-                {posSaving ? "Guardando..." : editingPosId ? "Guardar cambios" : "Agregar posición"}
+                {posSaving
+                  ? "Guardando..."
+                  : editingPosId
+                  ? "Guardar cambios"
+                  : isMetalCode(ticker)
+                  ? "Guardar metal físico"
+                  : "Agregar posición"}
               </button>
             </form>
           </div>

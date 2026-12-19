@@ -140,6 +140,7 @@ export async function POST(req: Request) {
     annualDividendYield?: number | string;
     acquiredDate?: string;
     syncAccountBalance?: boolean;
+    usePhysicalAccount?: boolean;
   };
   try {
     body = await req.json();
@@ -147,7 +148,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Solicitud inválida" }, { status: 400 });
   }
 
-  const accountId = Number(body.accountId);
+  let accountId = Number(body.accountId);
+  const usePhysicalAccount = body.usePhysicalAccount === true;
   const ticker = (body.ticker || "").trim().toUpperCase().slice(0, 20);
   const name = (body.name || "").trim().slice(0, 80);
   const assetType =
@@ -165,7 +167,7 @@ export async function POST(req: Request) {
       ? body.acquiredDate.trim()
       : "";
 
-  if (!Number.isInteger(accountId) || accountId <= 0) {
+  if (!usePhysicalAccount && (!Number.isInteger(accountId) || accountId <= 0)) {
     return NextResponse.json({ error: "Selecciona una cuenta de inversión válida." }, { status: 400 });
   }
   if (!ticker) {
@@ -182,9 +184,35 @@ export async function POST(req: Request) {
   }
 
   const db = getDb();
-  const acc = db.prepare("SELECT id FROM accounts WHERE id = ?").get(accountId);
-  if (!acc) {
-    return NextResponse.json({ error: "Cuenta no encontrada." }, { status: 404 });
+  if (usePhysicalAccount) {
+    const existingPhysical = db
+      .prepare(
+        "SELECT id FROM accounts WHERE is_archived = 0 AND (LOWER(name) LIKE '%metales f%sicos%' OR LOWER(institution) LIKE '%f%sico%') LIMIT 1"
+      )
+      .get() as { id: number } | undefined;
+
+    if (existingPhysical) {
+      accountId = existingPhysical.id;
+    } else {
+      const nextSort = (
+        db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 as next FROM accounts").get() as {
+          next: number;
+        }
+      ).next;
+      const inserted = db
+        .prepare(
+          `INSERT INTO accounts (
+            name, type, institution, currency, balance_cents, color, sort_order
+          ) VALUES ('Metales físicos', 'cash', 'Físico (En casa)', 'MXN', 0, '#d97706', ?)`
+        )
+        .run(nextSort);
+      accountId = Number(inserted.lastInsertRowid);
+    }
+  } else {
+    const acc = db.prepare("SELECT id FROM accounts WHERE id = ?").get(accountId);
+    if (!acc) {
+      return NextResponse.json({ error: "Cuenta no encontrada." }, { status: 404 });
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -235,6 +263,7 @@ export async function PATCH(req: Request) {
     annualDividendYield?: number | string;
     acquiredDate?: string;
     syncAccountBalance?: boolean;
+    usePhysicalAccount?: boolean;
   };
   try {
     body = await req.json();
