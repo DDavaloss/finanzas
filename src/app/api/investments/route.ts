@@ -80,7 +80,8 @@ export async function GET() {
   for (const pos of positions) {
     const fx = toMxnRate(pos.currency, pos.account_exchange_rate);
     const curValMxn = Math.round(pos.shares * pos.current_price_cents * fx);
-    const costValMxn = Math.round(pos.shares * pos.avg_cost_cents * fx);
+    const costValMxn =
+      pos.avg_cost_cents > 0 ? Math.round(pos.shares * pos.avg_cost_cents * fx) : curValMxn;
     totalCurrentMxnCents += curValMxn;
     totalCostMxnCents += costValMxn;
     if (pos.annual_dividend_yield > 0) {

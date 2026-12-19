@@ -82,6 +82,7 @@ export default function FinanceApp({ user }: FinanceAppProps) {
   const [loading, setLoading] = useState(true);
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const fxAutoCheckedRef = useRef(false);
+  const invAutoCheckedRef = useRef(false);
   const [showTxModal, setShowTxModal] = useState(false);
   const [defaultTxType, setDefaultTxType] = useState<TxType>("expense");
   const [defaultToAccountId, setDefaultToAccountId] = useState<string | undefined>(undefined);
@@ -183,6 +184,24 @@ export default function FinanceApp({ user }: FinanceAppProps) {
       })
       .catch(() => {});
   }, [accounts, loadData]);
+
+  useEffect(() => {
+    if (invAutoCheckedRef.current) return;
+    if (investmentCount <= 0) return;
+    invAutoCheckedRef.current = true;
+    fetch("/api/investments/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: false }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.updatedCount > 0) {
+          loadData();
+        }
+      })
+      .catch(() => {});
+  }, [investmentCount, loadData]);
 
   async function handleRefreshFx() {
     setFxRefreshing(true);

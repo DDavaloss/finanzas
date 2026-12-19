@@ -39,6 +39,17 @@ const ASSET_TYPE_LABELS: Record<InvestmentAssetType, string> = {
   other: "Otro",
 };
 
+const METAL_UNIT_MAP: Record<string, string> = {
+  "XAU-G": "g",
+  "XAU-OZ": "oz",
+  "XAG-G": "g",
+  "XAG-OZ": "oz",
+};
+
+function isMetalCode(code: string): boolean {
+  return Boolean(METAL_UNIT_MAP[code.trim().toUpperCase()]);
+}
+
 function getBmvStatus(): { bmvOpen: boolean; smartCashOpen: boolean; cdmxTime: string } {
   const now = new Date();
   const fmt = new Intl.DateTimeFormat("en-US", {
@@ -178,6 +189,38 @@ export default function InvestmentsSection({
     setShowPosModal(true);
   }
 
+  async function openNewMetal() {
+    const defaultAcc = gbmOrInvAccounts[0] || investmentAccounts[0] || accounts[0];
+    setEditingPosId(null);
+    setPosAccountId(defaultAcc ? String(defaultAcc.id) : "");
+    setTicker("XAU-G");
+    setPosName("Lingote Oro 24k PAMP Suisse");
+    setAssetType("other");
+    setPosCurrency("MXN");
+    setShares("2.5");
+    setAvgCost("");
+    setCurrentPrice("");
+    setDividendYield("");
+    setAcquiredDate("");
+    setSyncBalance(false);
+    setPosError(null);
+    setShowPosModal(true);
+
+    // Fetch live gold spot price per gram in MXN automatically
+    setQuoteLoading(true);
+    try {
+      const res = await fetch("/api/investments/refresh?ticker=XAU-G&currency=MXN");
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.price) setCurrentPrice(String(data.price));
+      }
+    } catch {
+      // User can enter manually or click Cotizar
+    } finally {
+      setQuoteLoading(false);
+    }
+  }
+
   function openEditPosition(pos: InvestmentPosition) {
     setEditingPosId(pos.id);
     setPosAccountId(String(pos.account_id));
@@ -236,8 +279,13 @@ export default function InvestmentsSection({
           assetType,
           currency: posCurrency,
           shares: Number(shares),
-          avgCost: Number(avgCost),
-          currentPrice: currentPrice === "" ? Number(avgCost) : Number(currentPrice),
+          avgCost: avgCost === "" ? 0 : Number(avgCost),
+          currentPrice:
+            currentPrice === ""
+              ? avgCost === ""
+                ? 0
+                : Number(avgCost)
+              : Number(currentPrice),
           annualDividendYield: dividendYield === "" ? 0 : Number(dividendYield),
           acquiredDate,
           syncAccountBalance: syncBalance,
@@ -387,6 +435,15 @@ export default function InvestmentsSection({
           )}
           <button
             type="button"
+            onClick={openNewMetal}
+            disabled={accounts.length === 0}
+            className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Oro / Plata
+          </button>
+          <button
+            type="button"
             onClick={openNewPosition}
             disabled={accounts.length === 0}
             className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -510,6 +567,9 @@ export default function InvestmentsSection({
           {positions.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {positions.map((pos) => {
+                const isMetal = isMetalCode(pos.ticker);
+                const unitLabel = METAL_UNIT_MAP[pos.ticker.toUpperCase()] || "tít.";
+                const hasAvgCost = pos.avg_cost_cents > 0;
                 const curValCents = Math.round(pos.shares * pos.current_price_cents);
                 const costValCents = Math.round(pos.shares * pos.avg_cost_cents);
                 const pnlCents = curValCents - costValCents;
@@ -527,8 +587,14 @@ export default function InvestmentsSection({
                           <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">
                             {pos.ticker}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                            {ASSET_TYPE_LABELS[pos.asset_type]}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              isMetal
+                                ? "bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                            }`}
+                          >
+                            {isMetal ? "Metal / Oro" : ASSET_TYPE_LABELS[pos.asset_type]}
                           </span>
                           {pos.annual_dividend_yield > 0 && (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -575,22 +641,31 @@ export default function InvestmentsSection({
                           {formatMoney(curValCents, pos.currency, privacyMode, privacyDigits)}
                         </p>
                         <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {pos.shares} tít. · Prom: ${(pos.avg_cost_cents / 100).toFixed(2)} · Hoy: $
-                          {(pos.current_price_cents / 100).toFixed(2)}
+                          {pos.shares} {unitLabel}
+                          {hasAvgCost
+                            ? ` · Compra: $${(pos.avg_cost_cents / 100).toFixed(2)}`
+                            : " · Sin ticket aún"}{" "}
+                          · Hoy: ${(pos.current_price_cents / 100).toFixed(2)}/{unitLabel}
                         </p>
                       </div>
-                      <span
-                        className={`text-xs font-mono font-semibold ${
-                          isUp
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-rose-600 dark:text-rose-400"
-                        }`}
-                      >
-                        {isUp ? "+" : ""}
-                        {formatMoney(pnlCents, pos.currency, privacyMode, privacyDigits)} (
-                        {isUp ? "+" : ""}
-                        {pnlPct.toFixed(2)}%)
-                      </span>
+                      {hasAvgCost ? (
+                        <span
+                          className={`text-xs font-mono font-semibold ${
+                            isUp
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {isUp ? "+" : ""}
+                          {formatMoney(pnlCents, pos.currency, privacyMode, privacyDigits)} (
+                          {isUp ? "+" : ""}
+                          {pnlPct.toFixed(2)}%)
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full font-medium">
+                          Agrega costo luego
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -754,10 +829,45 @@ export default function InvestmentsSection({
                 </div>
               </div>
 
+              {isMetalCode(ticker) && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { code: "XAU-G", label: "Oro 24k / g" },
+                      { code: "XAU-OZ", label: "Oro 24k / oz" },
+                      { code: "XAG-G", label: "Plata / g" },
+                      { code: "XAG-OZ", label: "Plata / oz" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.code}
+                        type="button"
+                        onClick={() => {
+                          setTicker(preset.code);
+                          setCurrentPrice("");
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          ticker.toUpperCase() === preset.code
+                            ? "bg-amber-500 text-slate-950"
+                            : "bg-white dark:bg-slate-900 border border-amber-300/60 dark:border-amber-500/30 text-amber-800 dark:text-amber-300"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-amber-800/80 dark:text-amber-200/80">
+                    Si no recuerdas lo que te costó en el ticket, deja{" "}
+                    <strong>Precio de compra</strong> vacío y agrégalo cuando lo encuentres.
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    Títulos / Acciones
+                    {isMetalCode(ticker)
+                      ? `Peso (${METAL_UNIT_MAP[ticker.toUpperCase()]})`
+                      : "Títulos / Acciones"}
                   </label>
                   <input
                     type="number"
@@ -766,22 +876,23 @@ export default function InvestmentsSection({
                     required
                     value={shares}
                     onChange={(e) => setShares(e.target.value)}
-                    placeholder="10"
+                    placeholder={isMetalCode(ticker) ? "2.5" : "10"}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
                 <div>
                   <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    Precio prom. compra ({posCurrency})
+                    {isMetalCode(ticker)
+                      ? `Compra / ${METAL_UNIT_MAP[ticker.toUpperCase()]} (opc.)`
+                      : `Precio prom. compra (${posCurrency})`}
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
-                    required
                     value={avgCost}
                     onChange={(e) => setAvgCost(e.target.value)}
-                    placeholder="105.50"
+                    placeholder={isMetalCode(ticker) ? "Opcional (ticket)" : "105.50"}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>

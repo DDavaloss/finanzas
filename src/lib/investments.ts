@@ -1,5 +1,41 @@
 import { fetchRateToMxn } from "./fx";
 
+export const TROY_OUNCE_GRAMS = 31.1034768;
+
+export const METAL_TICKERS: Record<
+  string,
+  { yahooSymbol: string; perGram: boolean; defaultName: string; unitLabel: string }
+> = {
+  "XAU-G": {
+    yahooSymbol: "GC=F",
+    perGram: true,
+    defaultName: "Oro 24k (por gramo)",
+    unitLabel: "g",
+  },
+  "XAU-OZ": {
+    yahooSymbol: "GC=F",
+    perGram: false,
+    defaultName: "Oro 24k (onza troy)",
+    unitLabel: "oz",
+  },
+  "XAG-G": {
+    yahooSymbol: "SI=F",
+    perGram: true,
+    defaultName: "Plata .999 (por gramo)",
+    unitLabel: "g",
+  },
+  "XAG-OZ": {
+    yahooSymbol: "SI=F",
+    perGram: false,
+    defaultName: "Plata .999 (onza troy)",
+    unitLabel: "oz",
+  },
+};
+
+export function isMetalTicker(rawTicker: string): boolean {
+  return Boolean(METAL_TICKERS[rawTicker.trim().toUpperCase()]);
+}
+
 export interface MarketQuote {
   symbol: string;
   price: number;
@@ -93,6 +129,35 @@ export async function fetchMarketPriceInCurrency(
   if (!ticker) return null;
 
   const target = targetCurrency.trim().toUpperCase() || "MXN";
+
+  // Precious metals support (Gold / Silver per gram or troy ounce)
+  const metalMeta = METAL_TICKERS[ticker];
+  if (metalMeta) {
+    const usdOzQuote = await queryYahooSymbol(metalMeta.yahooSymbol);
+    if (!usdOzQuote) return null;
+    const usdPrice = metalMeta.perGram
+      ? usdOzQuote.price / TROY_OUNCE_GRAMS
+      : usdOzQuote.price;
+
+    if (target === "USD") {
+      return {
+        symbol: ticker,
+        price: Number(usdPrice.toFixed(4)),
+        currency: "USD",
+        name: metalMeta.defaultName,
+      };
+    }
+
+    const fx = await fetchRateToMxn("USD");
+    const mxnRate = fx && fx.rateToMxn > 0 ? fx.rateToMxn : 20;
+    return {
+      symbol: ticker,
+      price: Number((usdPrice * mxnRate).toFixed(2)),
+      currency: "MXN",
+      name: metalMeta.defaultName,
+    };
+  }
+
   const hasSuffix = ticker.includes(".");
 
   let candidates: string[];
