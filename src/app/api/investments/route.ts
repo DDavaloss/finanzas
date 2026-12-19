@@ -2,9 +2,36 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getCurrentMonthPrefix, getTodayIso } from "@/lib/format";
+import { fetchRateToMxn } from "@/lib/fx";
 import { InvestmentDividend, InvestmentPosition, InvestmentSummary } from "@/types/finance";
 
 const VALID_ASSET_TYPES = new Set(["stock", "etf", "fibra", "smart_cash", "bond", "other"]);
+
+function resolveOrCreatePhysicalAccountId(db: ReturnType<typeof getDb>): number {
+  const existingPhysical = db
+    .prepare(
+      "SELECT id FROM accounts WHERE is_archived = 0 AND (LOWER(name) LIKE '%metales f%sicos%' OR LOWER(institution) LIKE '%f%sico%') LIMIT 1"
+    )
+    .get() as { id: number } | undefined;
+
+  if (existingPhysical) {
+    return existingPhysical.id;
+  }
+
+  const nextSort = (
+    db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 as next FROM accounts").get() as {
+      next: number;
+    }
+  ).next;
+  const inserted = db
+    .prepare(
+      `INSERT INTO accounts (
+        name, type, institution, currency, balance_cents, color, sort_order
+      ) VALUES ('Metales físicos', 'cash', 'Físico (En casa)', 'MXN', 0, '#d97706', ?)`
+    )
+    .run(nextSort);
+  return Number(inserted.lastInsertRowid);
+}
 
 function syncInvestmentAccountBalance(db: ReturnType<typeof getDb>, accountId: number) {
   const acc = db
@@ -66,6 +93,12 @@ export async function GET() {
       fxLookup.set(row.currency.toUpperCase(), row.exchange_rate);
     }
   }
+  let usdToMxnRate = fxLookup.get("USD") || 0;
+  if (!usdToMxnRate || usdToMxnRate <= 0) {
+    const liveUsd = await fetchRateToMxn("USD");
+    usdToMxnRate = liveUsd && liveUsd.rateToMxn > 0 ? liveUsd.rateToMxn : 20;
+    fxLookup.set("USD", usdToMxnRate);
+  }
   const toMxnRate = (cur: string, fallbackAccRate?: number) => {
     const c = (cur || "MXN").toUpperCase();
     if (c === "MXN") return 1;
@@ -121,7 +154,7 @@ export async function GET() {
     estimatedAnnualDividendsMxnCents,
   };
 
-  return NextResponse.json({ positions, dividends, summary });
+  return NextResponse.json({ positions, dividends, summary, usdToMxnRate });
 }
 
 export async function POST(req: Request) {
@@ -185,29 +218,7 @@ export async function POST(req: Request) {
 
   const db = getDb();
   if (usePhysicalAccount) {
-    const existingPhysical = db
-      .prepare(
-        "SELECT id FROM accounts WHERE is_archived = 0 AND (LOWER(name) LIKE '%metales f%sicos%' OR LOWER(institution) LIKE '%f%sico%') LIMIT 1"
-      )
-      .get() as { id: number } | undefined;
-
-    if (existingPhysical) {
-      accountId = existingPhysical.id;
-    } else {
-      const nextSort = (
-        db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 as next FROM accounts").get() as {
-          next: number;
-        }
-      ).next;
-      const inserted = db
-        .prepare(
-          `INSERT INTO accounts (
-            name, type, institution, currency, balance_cents, color, sort_order
-          ) VALUES ('Metales físicos', 'cash', 'Físico (En casa)', 'MXN', 0, '#d97706', ?)`
-        )
-        .run(nextSort);
-      accountId = Number(inserted.lastInsertRowid);
-    }
+    accountId = resolveOrCreatePhysicalAccountId(db);
   } else {
     const acc = db.prepare("SELECT id FROM accounts WHERE id = ?").get(accountId);
     if (!acc) {
@@ -253,6 +264,7 @@ export async function PATCH(req: Request) {
 
   let body: {
     id?: number;
+    accountId?: number;
     ticker?: string;
     name?: string;
     assetType?: string;
@@ -321,13 +333,25 @@ export async function PATCH(req: Request) {
         : ""
       : existing.acquired_date;
 
+  let targetAccountId = existing.account_id;
+  if (body.usePhysicalAccount === true) {
+    targetAccountId = resolveOrCreatePhysicalAccountId(db);
+  } else if (body.accountId !== undefined && Number.isInteger(Number(body.accountId)) && Number(body.accountId) > 0) {
+    const acc = db.prepare("SELECT id FROM accounts WHERE id = ?").get(Number(body.accountId));
+    if (!acc) {
+      return NextResponse.json({ error: "Cuenta no encontrada." }, { status: 404 });
+    }
+    targetAccountId = Number(body.accountId);
+  }
+
   db.prepare(
     `UPDATE investment_positions
-     SET ticker = ?, name = ?, asset_type = ?, currency = ?, shares = ?,
+     SET account_id = ?, ticker = ?, name = ?, asset_type = ?, currency = ?, shares = ?,
          avg_cost_cents = ?, current_price_cents = ?, annual_dividend_yield = ?,
          acquired_date = ?, price_updated_at = ?
      WHERE id = ?`
   ).run(
+    targetAccountId,
     ticker,
     name,
     assetType,
@@ -342,7 +366,7 @@ export async function PATCH(req: Request) {
   );
 
   if (body.syncAccountBalance) {
-    syncInvestmentAccountBalance(db, existing.account_id);
+    syncInvestmentAccountBalance(db, targetAccountId);
   }
 
   const updated = db.prepare("SELECT * FROM investment_positions WHERE id = ?").get(id);

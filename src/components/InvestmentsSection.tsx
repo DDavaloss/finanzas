@@ -81,6 +81,7 @@ export default function InvestmentsSection({
   const [positions, setPositions] = useState<InvestmentPosition[]>([]);
   const [dividends, setDividends] = useState<InvestmentDividend[]>([]);
   const [summary, setSummary] = useState<InvestmentSummary | null>(null);
+  const [usdToMxnRate, setUsdToMxnRate] = useState<number>(20);
   const [loading, setLoading] = useState(true);
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [creatingGbm, setCreatingGbm] = useState(false);
@@ -100,6 +101,7 @@ export default function InvestmentsSection({
   const [posCurrency, setPosCurrency] = useState("MXN");
   const [shares, setShares] = useState("");
   const [avgCost, setAvgCost] = useState("");
+  const [totalCostInput, setTotalCostInput] = useState("");
   const [currentPrice, setCurrentPrice] = useState("");
   const [dividendYield, setDividendYield] = useState("");
   const [acquiredDate, setAcquiredDate] = useState("");
@@ -137,6 +139,9 @@ export default function InvestmentsSection({
       setPositions(data.positions || []);
       setDividends(data.dividends || []);
       setSummary(data.summary || null);
+      if (typeof data.usdToMxnRate === "number" && data.usdToMxnRate > 0) {
+        setUsdToMxnRate(data.usdToMxnRate);
+      }
       setBmvStatus(getBmvStatus());
     } finally {
       setLoading(false);
@@ -181,6 +186,7 @@ export default function InvestmentsSection({
     setPosCurrency(defaultAcc?.currency || "MXN");
     setShares("");
     setAvgCost("");
+    setTotalCostInput("");
     setCurrentPrice("");
     setDividendYield("");
     setAcquiredDate("");
@@ -198,6 +204,7 @@ export default function InvestmentsSection({
     setPosCurrency("MXN");
     setShares("2.5");
     setAvgCost("");
+    setTotalCostInput("");
     setCurrentPrice("");
     setDividendYield("");
     setAcquiredDate("");
@@ -228,7 +235,12 @@ export default function InvestmentsSection({
     setAssetType(pos.asset_type);
     setPosCurrency(pos.currency || "MXN");
     setShares(String(pos.shares));
-    setAvgCost((pos.avg_cost_cents / 100).toFixed(2));
+    setAvgCost(pos.avg_cost_cents > 0 ? (pos.avg_cost_cents / 100).toFixed(2) : "");
+    setTotalCostInput(
+      pos.avg_cost_cents > 0
+        ? ((pos.shares * pos.avg_cost_cents) / 100).toFixed(2)
+        : ""
+    );
     setCurrentPrice((pos.current_price_cents / 100).toFixed(2));
     setDividendYield(pos.annual_dividend_yield > 0 ? String(pos.annual_dividend_yield) : "");
     setAcquiredDate(pos.acquired_date || "");
@@ -237,13 +249,15 @@ export default function InvestmentsSection({
     setShowPosModal(true);
   }
 
-  async function handleLookupQuote() {
-    if (!ticker.trim()) return;
+  async function handleLookupQuote(overrideTicker?: string, overrideCurrency?: string) {
+    const tk = (overrideTicker ?? ticker).trim();
+    const cur = overrideCurrency ?? posCurrency;
+    if (!tk) return;
     setQuoteLoading(true);
     setPosError(null);
     try {
       const res = await fetch(
-        `/api/investments/refresh?ticker=${encodeURIComponent(ticker.trim())}&currency=${encodeURIComponent(posCurrency)}`
+        `/api/investments/refresh?ticker=${encodeURIComponent(tk)}&currency=${encodeURIComponent(cur)}`
       );
       const data = await res.json();
       if (!res.ok) {
@@ -641,33 +655,62 @@ export default function InvestmentsSection({
                     </div>
 
                     <div className="flex items-end justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-lg font-bold font-mono text-slate-900 dark:text-white">
                           {formatMoney(curValCents, pos.currency, privacyMode, privacyDigits)}
                         </p>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {(isMetal || pos.currency === "USD") && usdToMxnRate > 0 && (
+                          <p className="text-[11px] font-mono text-sky-600 dark:text-sky-400">
+                            {pos.currency === "USD"
+                              ? `≈ ${formatMoney(Math.round(curValCents * usdToMxnRate), "MXN", privacyMode, privacyDigits)} MXN`
+                              : `≈ ${formatMoney(Math.round(curValCents / usdToMxnRate), "USD", privacyMode, privacyDigits)} USD`}{" "}
+                            (TC: {usdToMxnRate.toFixed(2)})
+                          </p>
+                        )}
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                           {pos.shares} {unitLabel}
                           {hasAvgCost
                             ? ` · Compra: $${(pos.avg_cost_cents / 100).toFixed(2)}`
                             : " · Sin ticket aún"}{" "}
                           · Hoy: ${(pos.current_price_cents / 100).toFixed(2)}/{unitLabel}
                         </p>
+                        {pos.acquired_date && (
+                          <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                            Comprado el {formatDateEs(pos.acquired_date)}
+                          </p>
+                        )}
                       </div>
                       {hasAvgCost ? (
-                        <span
-                          className={`text-xs font-mono font-semibold ${
-                            isUp
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-rose-600 dark:text-rose-400"
-                          }`}
-                        >
-                          {isUp ? "+" : ""}
-                          {formatMoney(pnlCents, pos.currency, privacyMode, privacyDigits)} (
-                          {isUp ? "+" : ""}
-                          {pnlPct.toFixed(2)}%)
-                        </span>
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`text-xs font-mono font-semibold block ${
+                              isUp
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {isUp ? "+" : ""}
+                            {formatMoney(pnlCents, pos.currency, privacyMode, privacyDigits)} (
+                            {isUp ? "+" : ""}
+                            {pnlPct.toFixed(2)}%)
+                          </span>
+                          {(isMetal || pos.currency === "USD") && usdToMxnRate > 0 && (
+                            <span
+                              className={`text-[10px] font-mono block ${
+                                isUp
+                                  ? "text-emerald-600/80 dark:text-emerald-400/80"
+                                  : "text-rose-600/80 dark:text-rose-400/80"
+                              }`}
+                            >
+                              ≈ {isUp ? "+" : ""}
+                              {pos.currency === "USD"
+                                ? `${formatMoney(Math.round(pnlCents * usdToMxnRate), "MXN", privacyMode, privacyDigits)} MXN`
+                                : `${formatMoney(Math.round(pnlCents / usdToMxnRate), "USD", privacyMode, privacyDigits)} USD`}
+                            </span>
+                          )}
+                        </div>
                       ) : (
-                        <span className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full font-medium">
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full font-medium shrink-0">
                           Agrega costo luego
                         </span>
                       )}
@@ -806,7 +849,13 @@ export default function InvestmentsSection({
                   </label>
                   <select
                     value={posCurrency}
-                    onChange={(e) => setPosCurrency(e.target.value)}
+                    onChange={(e) => {
+                      const nextCur = e.target.value;
+                      setPosCurrency(nextCur);
+                      if (isMetalCode(ticker)) {
+                        handleLookupQuote(ticker, nextCur);
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="MXN">MXN</option>
@@ -858,6 +907,7 @@ export default function InvestmentsSection({
                         onClick={() => {
                           setTicker(preset.code);
                           setCurrentPrice("");
+                          handleLookupQuote(preset.code, posCurrency);
                         }}
                         className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                           ticker.toUpperCase() === preset.code
@@ -870,8 +920,9 @@ export default function InvestmentsSection({
                     ))}
                   </div>
                   <p className="text-[10px] text-amber-800/80 dark:text-amber-200/80">
-                    Si no recuerdas lo que te costó en el ticket, deja{" "}
-                    <strong>Precio de compra</strong> vacío y agrégalo cuando lo encuentres.
+                    Puedes escribir <strong>lo que pagaste en total en tu ticket</strong> o el{" "}
+                    <strong>precio por {METAL_UNIT_MAP[ticker.toUpperCase()]}</strong> — ambos se
+                    calculan solos. Si no lo tienes aún, déjalo vacío.
                   </p>
                 </div>
               )}
@@ -889,7 +940,15 @@ export default function InvestmentsSection({
                     min="0.0001"
                     required
                     value={shares}
-                    onChange={(e) => setShares(e.target.value)}
+                    onChange={(e) => {
+                      const nextShares = e.target.value;
+                      setShares(nextShares);
+                      const sNum = Number(nextShares);
+                      const totNum = Number(totalCostInput);
+                      if (isMetalCode(ticker) && sNum > 0 && totNum > 0) {
+                        setAvgCost((totNum / sNum).toFixed(2));
+                      }
+                    }}
                     placeholder={isMetalCode(ticker) ? "2.5" : "10"}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
@@ -897,7 +956,7 @@ export default function InvestmentsSection({
                 <div>
                   <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
                     {isMetalCode(ticker)
-                      ? `Compra / ${METAL_UNIT_MAP[ticker.toUpperCase()]} (opc.)`
+                      ? `Compra / ${METAL_UNIT_MAP[ticker.toUpperCase()]} (${posCurrency})`
                       : `Precio prom. compra (${posCurrency})`}
                   </label>
                   <input
@@ -905,12 +964,49 @@ export default function InvestmentsSection({
                     step="0.01"
                     min="0"
                     value={avgCost}
-                    onChange={(e) => setAvgCost(e.target.value)}
-                    placeholder={isMetalCode(ticker) ? "Opcional (ticket)" : "105.50"}
+                    onChange={(e) => {
+                      const nextAvg = e.target.value;
+                      setAvgCost(nextAvg);
+                      const sNum = Number(shares);
+                      const aNum = Number(nextAvg);
+                      if (nextAvg === "" || !Number.isFinite(aNum) || aNum <= 0) {
+                        setTotalCostInput("");
+                      } else if (sNum > 0) {
+                        setTotalCostInput((aNum * sNum).toFixed(2));
+                      }
+                    }}
+                    placeholder={isMetalCode(ticker) ? "Opcional (por g)" : "105.50"}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
+
+              {isMetalCode(ticker) && (
+                <div>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    Total que pagaste en tu ticket ({posCurrency}, opc.)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={totalCostInput}
+                    onChange={(e) => {
+                      const nextTotal = e.target.value;
+                      setTotalCostInput(nextTotal);
+                      const sNum = Number(shares);
+                      const tNum = Number(nextTotal);
+                      if (nextTotal === "" || !Number.isFinite(tNum) || tNum <= 0) {
+                        setAvgCost("");
+                      } else if (sNum > 0) {
+                        setAvgCost((tNum / sNum).toFixed(2));
+                      }
+                    }}
+                    placeholder={`Ej. ${posCurrency === "USD" ? "200.00" : "4000.00"} (calcula Compra / ${METAL_UNIT_MAP[ticker.toUpperCase()]} solo)`}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
@@ -929,7 +1025,7 @@ export default function InvestmentsSection({
                   {assetType !== "smart_cash" && (
                     <button
                       type="button"
-                      onClick={handleLookupQuote}
+                      onClick={() => handleLookupQuote()}
                       disabled={quoteLoading || !ticker.trim()}
                       className="px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
                     >
@@ -939,6 +1035,54 @@ export default function InvestmentsSection({
                   )}
                 </div>
               </div>
+
+              {(isMetalCode(ticker) || posCurrency === "USD") &&
+                Number(shares) > 0 &&
+                Number(currentPrice) > 0 && (() => {
+                  const sNum = Number(shares);
+                  const curVal = sNum * Number(currentPrice);
+                  const costPerUnit = Number(avgCost) || 0;
+                  const costVal = costPerUnit > 0 ? sNum * costPerUnit : 0;
+                  const hasCost = costVal > 0;
+                  const pnl = hasCost ? curVal - costVal : 0;
+                  const pnlPct = hasCost ? (pnl / costVal) * 100 : 0;
+                  const isUsd = posCurrency === "USD";
+                  const curValUsd = isUsd ? curVal : curVal / usdToMxnRate;
+                  const curValMxn = isUsd ? curVal * usdToMxnRate : curVal;
+                  const pnlUsd = isUsd ? pnl : pnl / usdToMxnRate;
+                  const pnlMxn = isUsd ? pnl * usdToMxnRate : pnl;
+
+                  return (
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Valor hoy:</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">
+                          ${curValUsd.toFixed(2)} USD · ${curValMxn.toFixed(2)} MXN
+                        </span>
+                      </div>
+                      {hasCost && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 dark:text-slate-400">Rendimiento:</span>
+                          <span
+                            className={`font-mono font-semibold ${
+                              pnl >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {pnl >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD /{" "}
+                            {pnl >= 0 ? "+" : ""}${pnlMxn.toFixed(2)} MXN (
+                            {pnl >= 0 ? "+" : ""}
+                            {pnlPct.toFixed(2)}%)
+                          </span>
+                        </div>
+                      )}
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        Tipo de cambio usado: 1 USD = ${usdToMxnRate.toFixed(2)} MXN
+                      </p>
+                    </div>
+                  );
+                })()}
 
               <div className={`grid gap-2.5 ${isMetalCode(ticker) ? "grid-cols-1" : "grid-cols-2"}`}>
                 <div>
