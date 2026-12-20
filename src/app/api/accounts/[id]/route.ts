@@ -61,6 +61,7 @@ export async function PATCH(
     securityPassword?: string;
     color?: string;
     isArchived?: boolean;
+    includeInNetWorth?: boolean;
   };
   try {
     body = await req.json();
@@ -279,6 +280,14 @@ export async function PATCH(
         ? 1
         : 0
       : (existing.is_archived as number);
+  const includeInNetWorth =
+    body.includeInNetWorth !== undefined
+      ? body.includeInNetWorth
+        ? 1
+        : 0
+      : existing.include_in_net_worth !== undefined && existing.include_in_net_worth !== null
+      ? Number(existing.include_in_net_worth)
+      : 1;
 
   db.transaction(() => {
     db.prepare(
@@ -288,7 +297,7 @@ export async function PATCH(
            annual_rate = ?, auto_yield = ?, last_yield_date = ?, exchange_rate = ?, acquired_date = ?, purchase_exchange_rate = ?, fx_updated_at = ?,
            annual_fee_cents = ?, annual_fee_month = ?, min_balance_cents = ?, account_role = ?,
            clabe = ?, account_number = ?, client_number = ?, bank_username = ?, branch_office = ?, card_image = ?,
-           color = ?, is_archived = ?
+           color = ?, is_archived = ?, include_in_net_worth = ?
        WHERE id = ?`
     ).run(
       name,
@@ -321,6 +330,7 @@ export async function PATCH(
       cardImage,
       color,
       isArchived,
+      includeInNetWorth,
       accountId
     );
 

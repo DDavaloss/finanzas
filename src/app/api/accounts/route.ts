@@ -61,6 +61,7 @@ export async function POST(req: Request) {
     branchOffice?: string;
     cardImage?: string;
     color?: string;
+    includeInNetWorth?: boolean;
   };
   try {
     body = await req.json();
@@ -179,6 +180,7 @@ export async function POST(req: Request) {
   const bankUsername = (body.bankUsername || "").trim().slice(0, 60);
   const branchOffice = (body.branchOffice || "").trim().slice(0, 60);
   const color = /^#[0-9a-fA-F]{6}$/.test(body.color || "") ? body.color! : "#3b82f6";
+  const includeInNetWorth = body.includeInNetWorth === false ? 0 : 1;
 
   const db = getDb();
   const nextSort = (
@@ -194,8 +196,8 @@ export async function POST(req: Request) {
         cutoff_day, payment_day, statement_ready_days, annual_rate, auto_yield, last_yield_date, exchange_rate,
         acquired_date, purchase_exchange_rate, fx_updated_at,
         annual_fee_cents, annual_fee_month, min_balance_cents, account_role,
-        sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        sort_order, clabe, account_number, client_number, bank_username, branch_office, card_image, color, include_in_net_worth
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -226,7 +228,8 @@ export async function POST(req: Request) {
       bankUsername,
       branchOffice,
       cardImage,
-      color
+      color,
+      includeInNetWorth
     );
 
   const created = db

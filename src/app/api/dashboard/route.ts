@@ -36,6 +36,7 @@ export async function GET(req: Request) {
     min_balance_cents: number;
     account_role: string;
     color: string;
+    include_in_net_worth?: number;
   }>;
 
   let totalLiquidityCents = 0;
@@ -56,9 +57,12 @@ export async function GET(req: Request) {
       totalCreditLimitCents += Math.round(acc.credit_limit_cents * fx);
     } else {
       const balanceMxn = Math.round(acc.balance_cents * fx);
-      totalLiquidityCents += balanceMxn;
-      if (acc.min_balance_cents > 0 && acc.annual_rate === 0 && acc.balance_cents > acc.min_balance_cents) {
-        idleExcessMxnCents += Math.round((acc.balance_cents - acc.min_balance_cents) * fx);
+      const countInNetWorth = acc.include_in_net_worth !== 0;
+      if (countInNetWorth) {
+        totalLiquidityCents += balanceMxn;
+        if (acc.min_balance_cents > 0 && acc.annual_rate === 0 && acc.balance_cents > acc.min_balance_cents) {
+          idleExcessMxnCents += Math.round((acc.balance_cents - acc.min_balance_cents) * fx);
+        }
       }
       if (acc.annual_rate > 0 && acc.balance_cents > 0) {
         const y = calculateYieldCents(balanceMxn, acc.annual_rate);

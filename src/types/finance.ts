@@ -81,6 +81,7 @@ export interface Account {
   card_image: string;
   color: string;
   is_archived: number;
+  include_in_net_worth: number;
 }
 
 export interface ExternalAccount {

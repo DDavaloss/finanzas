@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "finanzas.db");
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 function getDatabasePath(): string {
   return process.env.DATABASE_PATH || DEFAULT_DB_PATH;
@@ -124,6 +124,7 @@ function initSchema(db: Database.Database) {
       card_image TEXT NOT NULL DEFAULT '',
       color TEXT NOT NULL DEFAULT '#3b82f6',
       is_archived INTEGER NOT NULL DEFAULT 0,
+      include_in_net_worth INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -282,6 +283,9 @@ function runMigrations(db: Database.Database) {
   }
   if (!hasAccCol("last_yield_date")) {
     db.exec("ALTER TABLE accounts ADD COLUMN last_yield_date TEXT NOT NULL DEFAULT ''");
+  }
+  if (!hasAccCol("include_in_net_worth")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN include_in_net_worth INTEGER NOT NULL DEFAULT 1");
   }
 
   db.exec(`

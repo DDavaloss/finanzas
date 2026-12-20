@@ -178,6 +178,7 @@ export default function AccountsTab({
   const [annualRate, setAnnualRate] = useState("");
   const [autoYield, setAutoYield] = useState(true);
   const [lastYieldDate, setLastYieldDate] = useState("");
+  const [includeInNetWorth, setIncludeInNetWorth] = useState(true);
   const [minBalance, setMinBalance] = useState("");
   const [balance, setBalance] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
@@ -311,6 +312,7 @@ export default function AccountsTab({
     setAnnualRate("");
     setAutoYield(true);
     setLastYieldDate("");
+    setIncludeInNetWorth(true);
     setMinBalance("");
     setBalance("");
     setCreditLimit("");
@@ -359,6 +361,7 @@ export default function AccountsTab({
     setAnnualRate(acc.annual_rate > 0 ? String(acc.annual_rate) : "");
     setAutoYield(acc.auto_yield === 1);
     setLastYieldDate(acc.last_yield_date || "");
+    setIncludeInNetWorth(acc.include_in_net_worth !== 0);
     setMinBalance(acc.min_balance_cents > 0 ? (acc.min_balance_cents / 100).toFixed(2) : "");
     setBalance((acc.balance_cents / 100).toFixed(2));
     setCreditLimit(
@@ -532,6 +535,7 @@ export default function AccountsTab({
         securityCode: needsClabeSecurityCheck ? securityCode : undefined,
         securityPassword: needsClabeSecurityCheck ? securityPassword : undefined,
         color,
+        includeInNetWorth: type === "cash" ? includeInNetWorth : true,
       };
 
       const url = editingId ? `/api/accounts/${editingId}` : "/api/accounts";
@@ -1035,6 +1039,12 @@ export default function AccountsTab({
                     >
                       {formatMoney(acc.balance_cents, acc.currency, privacyMode, privacyDigits)}
                     </p>
+
+                    {acc.type === "cash" && acc.include_in_net_worth === 0 && (
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        Excluida de patrimonio y liquidez
+                      </span>
+                    )}
 
                     {acc.currency !== "MXN" && (
                       <div className="mt-1.5 space-y-1.5">
@@ -1634,6 +1644,12 @@ export default function AccountsTab({
                       {acc.institution || TYPE_LABELS[acc.type]} ·{" "}
                       {formatMoney(acc.balance_cents, acc.currency, privacyMode, privacyDigits)}
                     </p>
+
+                    {acc.type === "cash" && acc.include_in_net_worth === 0 && (
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        Excluida de patrimonio y liquidez
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -1729,6 +1745,24 @@ export default function AccountsTab({
                   </select>
                 </div>
               </div>
+
+              {type === "cash" && (
+                <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeInNetWorth}
+                    onChange={(e) => setIncludeInNetWorth(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-emerald-500"
+                  />
+                  <span>
+                    <strong className="block">Contar en Patrimonio Neto y Liquidez</strong>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Desactívalo si no quieres sumar este efectivo, divisa o metal físico al
+                      total disponible ni al patrimonio neto.
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {currencyChoice === "OTHER" && (
                 <div>

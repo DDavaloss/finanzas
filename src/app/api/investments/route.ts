@@ -33,7 +33,20 @@ function resolveOrCreatePhysicalAccountId(db: ReturnType<typeof getDb>): number 
   return Number(inserted.lastInsertRowid);
 }
 
-function syncInvestmentAccountBalance(db: ReturnType<typeof getDb>, accountId: number) {
+async function getRateToMxn(db: ReturnType<typeof getDb>, rawCurrency: string): Promise<number> {
+  const cur = (rawCurrency || "MXN").toUpperCase();
+  if (cur === "MXN") return 1;
+  const fromAcc = db
+    .prepare(
+      "SELECT exchange_rate FROM accounts WHERE UPPER(currency) = ? AND exchange_rate > 0 AND is_archived = 0 LIMIT 1"
+    )
+    .get(cur) as { exchange_rate: number } | undefined;
+  if (fromAcc && fromAcc.exchange_rate > 0) return fromAcc.exchange_rate;
+  const live = await fetchRateToMxn(cur);
+  return live && live.rateToMxn > 0 ? live.rateToMxn : cur === "USD" ? 20 : 1;
+}
+
+async function syncInvestmentAccountBalance(db: ReturnType<typeof getDb>, accountId: number) {
   const acc = db
     .prepare("SELECT id, currency, exchange_rate FROM accounts WHERE id = ?")
     .get(accountId) as { id: number; currency: string; exchange_rate: number } | undefined;
@@ -47,9 +60,21 @@ function syncInvestmentAccountBalance(db: ReturnType<typeof getDb>, accountId: n
 
   if (positions.length === 0) return;
 
-  const totalCents = positions.reduce((sum, p) => {
-    return sum + Math.round(p.shares * p.current_price_cents);
-  }, 0);
+  const accCur = (acc.currency || "MXN").toUpperCase();
+  const accRateToMxn = await getRateToMxn(db, accCur);
+
+  let totalCents = 0;
+  for (const p of positions) {
+    const posCur = (p.currency || "MXN").toUpperCase();
+    const valueCents = p.shares * p.current_price_cents;
+    if (posCur === accCur) {
+      totalCents += Math.round(valueCents);
+    } else {
+      // Convert position currency -> MXN -> account currency (e.g. gold in USD into an MXN account)
+      const posRateToMxn = await getRateToMxn(db, posCur);
+      totalCents += Math.round((valueCents * posRateToMxn) / (accRateToMxn || 1));
+    }
+  }
 
   db.prepare("UPDATE accounts SET balance_cents = ? WHERE id = ?").run(totalCents, accountId);
 }
@@ -249,7 +274,7 @@ export async function POST(req: Request) {
     );
 
   if (body.syncAccountBalance) {
-    syncInvestmentAccountBalance(db, accountId);
+    await syncInvestmentAccountBalance(db, accountId);
   }
 
   const created = db
@@ -366,7 +391,7 @@ export async function PATCH(req: Request) {
   );
 
   if (body.syncAccountBalance) {
-    syncInvestmentAccountBalance(db, targetAccountId);
+    await syncInvestmentAccountBalance(db, targetAccountId);
   }
 
   const updated = db.prepare("SELECT * FROM investment_positions WHERE id = ?").get(id);
